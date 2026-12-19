@@ -1,0 +1,26 @@
+// Wire protocol between the host bridge and the badge over BLE NUS.
+// Pure C (no ESP-IDF/LVGL) so host tests exercise it directly.
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "badge_types.h"
+
+/* Parses one newline-stripped snapshot line into out. Returns false for
+ * malformed JSON, a non-snapshot type, or an unsupported protocol version.
+ * On failure out is cleared. Unknown fields are skipped; strings are reduced
+ * to printable ASCII (non-ASCII becomes '?', line-break controls become a
+ * space) because the badge UI only carries Montserrat Latin fonts. */
+bool badge_protocol_parse_snapshot(const char *line, size_t length,
+                                   badge_snapshot_t *out);
+
+void badge_snapshot_clear(badge_snapshot_t *snapshot);
+
+/* Format outbound lines (including the trailing '\n'). Return the number of
+ * bytes written, or 0 when the buffer is too small. */
+size_t badge_protocol_format_hello(char *buffer, size_t capacity,
+                                   const char *device_name, const char *fw_version);
+size_t badge_protocol_format_ack(char *buffer, size_t capacity, uint32_t seq);
+size_t badge_protocol_format_refresh(char *buffer, size_t capacity);

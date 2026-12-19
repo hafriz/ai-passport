@@ -1,0 +1,195 @@
+# OpenCode Badge for FoloToy AI Passport
+
+A companion application for the FoloToy AI Passport (ESP32-C3, 8 MB Flash, 240x320
+ST7789P3 display, three ADC-ladder buttons, optional CW2017 battery gauge). The badge
+connects over encrypted Bluetooth LE to a small host bridge that polls a local
+OpenCode server, then turns session activity into a pocket-sized status display with
+a pixel companion.
+
+This branch replaces the baseline hardware-test demo with the badge application. The
+UI is an original dark dashboard with standard Montserrat fonts; no demo test screens
+or pixel theme are reused.
+
+## Features
+
+- Pixel companion canvas that changes mood with OpenCode state: offline/sleep, idle,
+  working/focus, and waiting for approval/alert.
+- Four redesigned screens navigated with the physical buttons:
+  1. **Companion** - profile header (name, avatar picture, designation and email)
+     with the animated pixel companion, mood, host/age, busy/idle, sessions and
+     token count below.
+  2. **Sessions** - up to three most recently updated sessions with title, agent,
+     state, tool, and age.
+  3. **Alerts** - up to three pending permission requests or questions with session
+     id. Display only: approvals and answers stay in OpenCode on the host.
+  4. **Link & Info** - host, OpenCode version, BLE link state, firmware version,
+     battery, and button controls.
+- Profile and avatar editing from the official FoloToy AI Passport app over the
+  TRAECARD BLE service, advertised alongside the OpenCode NUS service so the app
+  lists the badge as a Passport. Changes are stored in NVS and survive reboot.
+  - `nickname` -> name, `title` -> designation, `intro` -> email/contact line.
+    A TRAECARD client may also send an extended `email` key (up to 63 bytes) that
+    overrides `intro`.
+  - Avatar images are 96x156 8-bit RGB PNGs (the format the app sends). The badge
+    centre-crops and scales them to a 60x60 RGB565 picture for the profile header.
+  - Other config keys sent by the app (`time`, `img_mode`, `sleep_min`, `volume`,
+    ...) are accepted and ignored so the app's sync flow completes normally.
+- Battery indicator in the top-right corner, hidden when the optional gauge is not
+  detected or returns an invalid value.
+- BLE Nordic UART Service with LE Secure Connections passkey pairing. The passkey is
+  shown in a full-screen pairing overlay and expires after 90 seconds.
+- Read-only bridge (`host/opencode_bridge.py`) using HTTP Basic auth with username
+  `opencode` and `OPENCODE_SERVER_PASSWORD`; it never posts approvals or answers.
+- Power friendly backlight policy: full brightness on activity, dim after 15 s, off
+  after 45 s; any button or a pairing request wakes the screen.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| `UP` / `DOWN` click | Cycle Companion -> Sessions -> Alerts -> Link & Info (and back) |
+| `OK` click | Wake if sleeping/dimmed, otherwise request an immediate refresh from the bridge |
+| `OK` long press | Wake, or turn the screen off/on (ignored while a passkey prompt is visible) |
+| Any key | Wake a dimmed or off screen without changing page |
+
+Buttons are polled by the BSP and delivered through a non-blocking queue to a single
+application task; LVGL is only touched under `bsp_lvgl_lock()`.
+
+## Protocol summary
+
+### OpenCode host bridge (NUS)
+
+All BLE lines are newline-delimited ASCII JSON and fit in one bounded line buffer
+(3072 bytes). Snapshots are capped by the bridge well below that limit.
+
+- Bridge -> badge: `{"type":"snapshot","v":1,"seq":N,"host":"...","oc":"...","time":UNIX,"overall":0..3,"busy":N,"idle":N,"total":N,"tokens":N,"sessions":[...],"prompts":[...]}`
+  - `overall`: 0 offline, 1 idle, 2 working, 3 waiting.
+  - `sessions[]`: `id`, `title`, `agent`, `model`, `tool`, `tokens`, `updated`, `age`, `state` (0 idle, 1 busy, 2 retry).
+  - `prompts[]`: `id`, `session_id`, `title`, `kind` (0 permission, 1 question).
+- Badge -> bridge: `hello` on secure link, `ack` for each snapshot sequence, and
+  `refresh` when `OK` is clicked.
+- Non-ASCII text from OpenCode is reduced to `?` because the badge uses Montserrat
+  Latin fonts; control characters are sanitized before rendering.
+
+### AI Passport app (TRAECARD)
+
+- Service `54524145-4341-5244-0000-000000000000` with COMMAND `...0010` (write),
+  NOTIFY `...0011` (notify/indicate) and IDENTITY `...0012` (read). The TRAECARD
+  service UUID is advertised in the main advertising packet; the `OpenCode-XXYYZZ`
+  name is in the scan response so both apps can discover the badge.
+- Frames are `[0x01][type][len lo][len hi][payload <= 256]`, split across GATT
+  writes and reassembled by a streaming parser.
+  - `type 0x01` CONFIG: one JSON object. `nickname`/`name`, `title`, `intro`/`email`
+    are applied when present, persisted and acknowledged with `[0x01][0x01]`
+    (DONE). Malformed JSON returns `0x13`; over-long fields return `0x15`;
+    unsupported keys are ignored. Device replies use `[type][status]`, where
+    `0x00` is ACK, `0x01` DONE and `0x10..0x1D` are errors.
+  - `type 0x02` IMAGE: streamed as BEGIN `[0x00][u32 LE length]`, DATA
+    `[0x01][<=220 bytes]` and END `[0x02]`. The badge accumulates up to 48 KiB,
+    decodes the official 96x156 RGB PNG avatar, saves it to NVS and replies DONE.
+    Streams over 48 KiB return `0x15`; other image formats (for example full-screen
+    JPEG) fail decoding with `0x17`.
+  - `type 0x03` SCORE (boot music) and `type 0x07` CONTROL are not supported and
+    return `0x18`.
+- IDENTITY returns 72 bytes: version 1, provisioned bit 0, 12-hex serial derived
+  from the Bluetooth MAC at bytes 2..25 and `OpenCode` hardware text at bytes
+  58..65.
+- TRAECARD reads and writes are accepted on the single active BLE link without
+  requiring a pairing flow, matching the official app's behaviour. The badge still
+  requests LE Secure Connections pairing on connect for the OpenCode NUS link, whose
+  snapshot traffic and commands require the authenticated, bonded passkey link.
+
+## Host bridge
+
+Requirements: Python 3.10+ for the standard-library-only bridge. BLE sending also
+needs the optional `bleak` package.
+
+```bash
+python3 -m pip install bleak   # only needed for BLE output
+export OPENCODE_SERVER_PASSWORD='your-opencode-server-password'
+export OPENCODE_URL='http://127.0.0.1:4096'   # optional, default shown
+
+# Preview a snapshot without BLE:
+python3 host/opencode_bridge.py --dry-run --once
+
+# Send one snapshot to the first OpenCode-* BLE device:
+python3 host/opencode_bridge.py --once
+
+# Poll and send until interrupted; reacts immediately to badge refresh requests:
+python3 host/opencode_bridge.py --interval 2
+```
+
+Useful options: `--host NAME`, `--password PASSWORD`, `--device-prefix OpenCode-`,
+`--scan-timeout 8`. Pair the badge from the host operating system's Bluetooth UI
+when prompted; compare the six-digit passkey shown on the badge, then rerun the
+bridge. The bridge scans for a device name beginning with `OpenCode-` and writes
+chunks sized from the negotiated BLE MTU (capped at 244 bytes) to the NUS RX
+characteristic.
+
+OpenCode API access verified for this bridge:
+
+- `GET /session`
+- `GET /session/status`
+- `GET /permission`
+- `GET /question`
+- `GET /session/{id}/message` (best-effort agent/model/tool/token extraction)
+
+Snapshots are marked offline by the badge if the link is not secure or no snapshot
+has arrived for 10 seconds.
+
+## Build and tests
+
+The project targets ESP-IDF 5.5.3 for ESP32-C3. Activate the ESP-IDF environment,
+then:
+
+```bash
+./tools/validate.sh --static    # repository checks + host C/Python tests
+./tools/validate.sh --firmware  # clean ESP-IDF build + merged image verification
+./tools/validate.sh             # complete gate
+```
+
+The merged flash image is produced at `build/FoloToy-AI-Passport-full.bin` along with
+the archived verified bundle under `build/firmware/<sha256>/`. Flashing is a separate,
+explicitly authorized step; the build itself does not program a device.
+
+Host tests cover OpenCode snapshot protocol parsing/formatting, state/power/navigation
+logic, pixel sprite surface layout, TRAECARD frame reassembly, config JSON limits,
+image streaming and identity encoding, PNG avatar decoding/unfiltering/CRC checks,
+profile state updates, and bridge snapshot mapping/auth/chunking with a local mock
+OpenCode server.
+
+## Hardware notes
+
+- ESP32-C3 with 8 MB Flash and no PSRAM. The minimal partition table keeps NVS,
+  PHY data and one factory application, with NVS enlarged to 0x37000 bytes so the
+  stored profile strings, avatar blob and BLE bonds fit; factory starts at 0x50000.
+- Display: ST7789P3 240x320 over SPI, backlight on GPIO21 via LEDC.
+- Buttons: three keys on a shared ADC pin, handled by the BSP button service.
+- Optional battery gauge: CW2017 on the shared I2C bus; missing hardware degrades to
+  a hidden indicator instead of blocking startup.
+- BLE device name: `OpenCode-XXYYZZ` derived from the Bluetooth MAC address.
+- NimBLE is configured for a single encrypted peripheral connection with LE Secure
+  Connections, bonding persistence in NVS, and passkey entry. The badge starts
+  pairing as soon as a central connects, so the phone shows its passkey prompt while
+  the badge shows the six-digit code; cancelling pairing leaves the TRAECARD profile
+  service usable but keeps the OpenCode NUS link unavailable until paired and bonded.
+
+## Known limits
+
+- Snapshot data is display-only; the badge cannot approve permissions or answer
+  questions.
+- Message-level metadata is best-effort because OpenCode message payload shapes vary
+  between versions; sessions still appear from `/session` when message parsing is
+  unavailable.
+- TRAECARD support covers profile text and the avatar picture. Full-screen JPEG
+  pictures, boot music, device control/installer mode, volume and sleep settings are
+  acknowledged/ignored or rejected as described above. Built-in TRAE avatar names
+  are not available on this badge.
+- The official app's `intro` field is limited to 15 characters, so a full email
+  address fits only through the extended `email` config key; `intro` text is shown
+  in the email/contact line as sent.
+- Profile text is sanitized to printable ASCII because the UI uses built-in
+  Montserrat fonts; non-ASCII characters are shown as `?`.
+- On-device rendering, BLE pairing, profile sync from the phone app, button feel,
+  and battery readings require hardware validation and are not proven by host tests
+  or a successful build.

@@ -1,279 +1,488 @@
-// main/main.c —— FoloToy AI Passport BSP 驱动参考示例:初始化 + 菜单 + 按键分发。
+// OpenCode Badge application entry point.
 //
-// 按键语义(全局统一):
-//   上/下 短按   菜单中=移动选中项;演示页中=该页自定义
-//   确定  短按   菜单中=进入选中项;演示页中=该页自定义
-//   确定  长按   演示页中=返回菜单(由本文件统一拦截)
-#include "bsp_i2c.h"
-#include "bsp_display.h"
-#include "bsp_button.h"
-#include "bsp_audio.h"
-#include "bsp_battery.h"
-#include "bsp_pins.h"      // 错误日志里要打印 BSP_LCD_* 引脚号
-#include "demo.h"
-#include "demo_navigation.h"
-#include "key_guard.h"
-#include "ui_pixel.h"
-#include "lvgl.h"
-#include "esp_log.h"
-#include "esp_sleep.h"
-#include "esp_timer.h"
+// A small BLE companion that mirrors OpenCode host state: overall companion
+// mood, recent sessions, and pending permission/question alerts. Buttons and
+// BLE callbacks only enqueue events; one application task owns the state
+// machine, backlight policy, BLE replies, and LVGL updates.
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 
-static const char *TAG = "main";
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_timer.h"
+#include "nvs_flash.h"
 
-static const demo_entry_t DEMOS[] = {
-    { .name = "Display", .enter = demo_display_enter, .exit = demo_display_exit,
-      .key = demo_display_key },
-    { .name = "Button", .enter = demo_button_enter, .exit = demo_button_exit,
-      .key = demo_button_key },
-    { .name = "Audio", .enter = demo_audio_enter, .exit = demo_audio_exit,
-      .key = demo_audio_key, .start = demo_audio_start, .stop = demo_audio_stop },
-    { .name = "Battery", .enter = demo_battery_enter, .exit = demo_battery_exit,
-      .key = demo_battery_key },
-    { .name = "Wi-Fi", .enter = demo_wifi_enter, .exit = demo_wifi_exit,
-      .key = demo_wifi_key, .start = demo_wifi_start, .stop = demo_wifi_stop },
-    { .name = "BLE", .enter = demo_ble_enter, .exit = demo_ble_exit,
-      .key = demo_ble_key, .start = demo_ble_start, .stop = demo_ble_stop },
-    { .name = "Low Power", .enter = demo_low_power_enter, .exit = demo_low_power_exit,
-      .key = demo_low_power_key, .start = demo_low_power_start, .stop = demo_low_power_stop },
-};
-#define DEMO_COUNT (sizeof(DEMOS) / sizeof(DEMOS[0]))
-#define INPUT_QUEUE_DEPTH 8
+#include "bsp_battery.h"
+#include "bsp_button.h"
+#include "bsp_display.h"
+#include "bsp_i2c.h"
+#include "lvgl.h"
+
+#include "badge_ble.h"
+#include "badge_profile.h"
+#include "badge_protocol.h"
+#include "badge_state.h"
+#include "badge_ui.h"
+#include "badge_workcard.h"
+
+#define BADGE_CONTROL_QUEUE_DEPTH 6U
+#define BADGE_APP_TASK_STACK 12288U
+#define BADGE_APP_TASK_PRIORITY 5U
+#define BADGE_LOOP_TICK_MS 100U
+#define BADGE_UI_TICK_MS 250U
+#define BADGE_BATTERY_SAMPLE_MS 10000ULL
+
+static const char *const TAG = "opencode_badge";
+
+typedef enum {
+    CONTROL_KEY,
+    CONTROL_BLE_READY,
+    CONTROL_BLE_CONNECTED,
+    CONTROL_BLE_DISCONNECTED,
+    CONTROL_BLE_PASSKEY,
+    CONTROL_BLE_SECURE,
+    CONTROL_BLE_UNSECURE,
+    CONTROL_SNAPSHOT,
+    CONTROL_TC_CONFIG,
+    CONTROL_TC_IMAGE,
+    CONTROL_TC_STATUS,
+} control_type_t;
 
 typedef struct {
-    bsp_btn_t btn;
-    bsp_btn_ev_t event;
-} input_event_t;
+    control_type_t type;
+    union {
+        struct {
+            bsp_btn_t btn;
+            bsp_btn_ev_t event;
+        } key;
+        bool ble_ready;
+        uint32_t passkey;
+        badge_snapshot_t snapshot;
+        struct {
+            uint8_t type;
+            uint8_t payload[BADGE_TC_MAX_PAYLOAD];
+            size_t length;
+            uint32_t generation;
+        } tc_config;
+        struct {
+            const uint8_t *data;
+            size_t length;
+            uint8_t type;
+            uint32_t generation;
+        } tc_image;
+        struct {
+            uint8_t type;
+            uint8_t status;
+            uint32_t generation;
+        } tc_status;
+    } data;
+} control_event_t;
 
-// 各外设初始化结果:失败的项在菜单里标 [FAIL] 且不允许进入。
-static bool s_ok[DEMO_COUNT];
+static QueueHandle_t s_control_queue;
+static TaskHandle_t s_app_task;
+static char s_device_name[BADGE_DEVICE_NAME_MAX];
 
-static lv_obj_t *s_menu_scr;
-static lv_obj_t *s_cards[DEMO_COUNT];
-static lv_obj_t *s_rows[DEMO_COUNT];
-static lv_obj_t *s_mascot;
-static demo_navigation_t s_navigation;
-static QueueHandle_t s_input_queue;
-static TaskHandle_t s_input_task;
-static volatile bool s_input_ready;
+static uint64_t badge_now_ms(void)
+{
+    return (uint64_t)esp_timer_get_time() / 1000ULL;
+}
 
-static void menu_refresh(void) {
-    for (size_t i = 0; i < DEMO_COUNT; i++) {
-        lv_label_set_text_fmt(s_rows[i], "%s%s",
-                              DEMOS[i].name,
-                              s_ok[i] ? "" : "  [FAIL]");
-        ui_pixel_set_selected(s_cards[i], i == s_navigation.selected, s_ok[i]);
-        lv_obj_set_style_text_color(s_rows[i],
-            s_ok[i] ? lv_color_hex(UI_INK) : lv_color_hex(0x7A2020), 0);
+static void badge_default_name(void)
+{
+    uint8_t mac[6];
+
+    if (esp_read_mac(mac, ESP_MAC_BT) == ESP_OK) {
+        (void)snprintf(s_device_name, sizeof(s_device_name), "OpenCode-%02X%02X%02X",
+                       mac[3], mac[4], mac[5]);
+    } else {
+        (void)snprintf(s_device_name, sizeof(s_device_name), "OpenCode-Badge");
     }
 }
 
-static void menu_build(void) {
-    s_menu_scr = ui_pixel_screen_create("FoloToy");
-
-    for (size_t i = 0; i < DEMO_COUNT; i++) {
-        int x = 11 + (int)(i % 2) * 112;
-        int y = 52 + (int)(i / 2) * 47;
-        s_cards[i] = ui_pixel_panel_create(s_menu_scr, x, y, 102, 40, UI_PAPER);
-        s_rows[i] = lv_label_create(s_cards[i]);
-        lv_obj_set_style_text_font(s_rows[i], &lv_font_montserrat_14, 0);
-        lv_obj_set_style_text_align(s_rows[i], LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_center(s_rows[i]);
+static void enqueue_control(const control_event_t *event)
+{
+    if (s_control_queue != NULL) {
+        (void)xQueueSend(s_control_queue, event, 0);
     }
-
-    s_mascot = ui_pixel_mascot_create(s_menu_scr, 101, 242);
-
-    menu_refresh();
-    lv_screen_load(s_menu_scr);
 }
 
-static void enter_menu(void) {
-    menu_build();
+static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user)
+{
+    control_event_t control;
+
+    (void)user;
+    if (ev != BSP_BTN_CLICK && !(ev == BSP_BTN_LONG && btn == BSP_BTN_OK)) {
+        return;
+    }
+    memset(&control, 0, sizeof(control));
+    control.type = CONTROL_KEY;
+    control.data.key.btn = btn;
+    control.data.key.event = ev;
+    enqueue_control(&control);
 }
 
-static demo_nav_input_t navigation_input(bsp_btn_t btn, bsp_btn_ev_t event) {
-    if (event == BSP_BTN_LONG && btn == BSP_BTN_OK) return DEMO_NAV_INPUT_OK_LONG;
-    if (event != BSP_BTN_CLICK) return DEMO_NAV_INPUT_OTHER;
-    if (btn == BSP_BTN_UP) return DEMO_NAV_INPUT_UP_CLICK;
-    if (btn == BSP_BTN_DOWN) return DEMO_NAV_INPUT_DOWN_CLICK;
-    if (btn == BSP_BTN_OK) return DEMO_NAV_INPUT_OK_CLICK;
-    return DEMO_NAV_INPUT_OTHER;
+static void on_ble_event(const badge_ble_event_t *event, void *context)
+{
+    control_event_t control;
+
+    (void)context;
+    if (event == NULL) {
+        return;
+    }
+    memset(&control, 0, sizeof(control));
+    switch (event->type) {
+    case BADGE_BLE_EVENT_CONNECTED:
+        control.type = CONTROL_BLE_CONNECTED;
+        break;
+    case BADGE_BLE_EVENT_DISCONNECTED:
+        control.type = CONTROL_BLE_DISCONNECTED;
+        break;
+    case BADGE_BLE_EVENT_PASSKEY:
+        control.type = CONTROL_BLE_PASSKEY;
+        control.data.passkey = event->data.passkey.value;
+        break;
+    case BADGE_BLE_EVENT_ENCRYPTION:
+        control.type = event->data.encryption.secure ? CONTROL_BLE_SECURE : CONTROL_BLE_UNSECURE;
+        break;
+    case BADGE_BLE_EVENT_RX_LINE:
+        if (event->data.rx_line.data == NULL || event->data.rx_line.length == 0U ||
+            !badge_protocol_parse_snapshot(event->data.rx_line.data,
+                                           event->data.rx_line.length,
+                                           &control.data.snapshot)) {
+            return;
+        }
+        control.type = CONTROL_SNAPSHOT;
+        break;
+    case BADGE_BLE_EVENT_TC_CONFIG:
+        control.type = CONTROL_TC_CONFIG;
+        control.data.tc_config.type = event->data.tc_config.type;
+        control.data.tc_config.length = event->data.tc_config.length;
+        control.data.tc_config.generation = event->data.tc_config.connection_generation;
+        memcpy(control.data.tc_config.payload, event->data.tc_config.payload,
+               event->data.tc_config.length);
+        break;
+    case BADGE_BLE_EVENT_TC_IMAGE:
+        control.type = CONTROL_TC_IMAGE;
+        control.data.tc_image.data = event->data.tc_image.data;
+        control.data.tc_image.length = event->data.tc_image.length;
+        control.data.tc_image.type = event->data.tc_image.type;
+        control.data.tc_image.generation = event->data.tc_image.connection_generation;
+        break;
+    case BADGE_BLE_EVENT_TC_STATUS:
+        control.type = CONTROL_TC_STATUS;
+        control.data.tc_status.type = event->data.tc_status.type;
+        control.data.tc_status.status = event->data.tc_status.status;
+        control.data.tc_status.generation = event->data.tc_status.connection_generation;
+        break;
+    case BADGE_BLE_EVENT_BOND_DELETE_RESULT:
+    default:
+        return;
+    }
+    enqueue_control(&control);
 }
 
-static void process_input(const input_event_t *input) {
-    demo_nav_input_t nav_input = navigation_input(input->btn, input->event);
+static void apply_state_event(badge_state_t *state, const badge_event_t *event, uint64_t now_ms)
+{
+    badge_action_t action;
+    char line[256];
 
-    if (s_navigation.active >= 0) {
-        demo_nav_result_t result = demo_navigation_handle(&s_navigation, nav_input, true);
-        const demo_entry_t *demo = &DEMOS[result.index];
-        if (result.action == DEMO_NAV_ACTION_EXIT) {
-            esp_err_t e = demo->stop ? demo->stop() : ESP_OK;
-            if (e != ESP_OK) {
-                ESP_LOGE(TAG, "%s 页面停止失败: %s", demo->name, esp_err_to_name(e));
-                return;
+    memset(&action, 0, sizeof(action));
+    badge_state_apply(state, event, now_ms, &action);
+
+    if (action.update_backlight) {
+        bsp_display_backlight(action.backlight);
+    }
+    if (action.send_hello) {
+        size_t length = badge_protocol_format_hello(line, sizeof(line), s_device_name,
+                                                     BADGE_FW_VERSION);
+        if (length > 0U) {
+            esp_err_t err = badge_ble_send(line, length);
+            if (err != ESP_OK) {
+                ESP_LOGD(TAG, "hello not sent: %s", esp_err_to_name(err));
             }
-            if (!bsp_lvgl_lock(500)) return;
-            demo->exit();
-            demo_navigation_complete_exit(&s_navigation);
-            enter_menu();
-            bsp_lvgl_unlock();
-        } else if (result.action == DEMO_NAV_ACTION_FORWARD) {
-            demo->key(input->btn, input->event);
         }
+    }
+    if (action.send_ack) {
+        size_t length = badge_protocol_format_ack(line, sizeof(line), action.ack_seq);
+        if (length > 0U) {
+            esp_err_t err = badge_ble_send(line, length);
+            if (err != ESP_OK) {
+                ESP_LOGD(TAG, "ack not sent: %s", esp_err_to_name(err));
+            }
+        }
+    }
+    if (action.send_refresh) {
+        size_t length = badge_protocol_format_refresh(line, sizeof(line));
+        if (length > 0U) {
+            esp_err_t err = badge_ble_send(line, length);
+            if (err != ESP_OK) {
+                ESP_LOGD(TAG, "refresh not sent: %s", esp_err_to_name(err));
+            }
+        }
+    }
+}
+
+static void render_ui(const badge_state_t *state, const badge_battery_input_t *battery,
+                      uint64_t now_ms)
+{
+    badge_view_t view;
+
+    if (!bsp_lvgl_lock(1000)) {
         return;
     }
-
-    if (nav_input == DEMO_NAV_INPUT_OTHER || nav_input == DEMO_NAV_INPUT_OK_LONG) return;
-    if (!bsp_lvgl_lock(500)) return;
-    demo_nav_result_t result = demo_navigation_handle(
-        &s_navigation, nav_input, s_ok[s_navigation.selected]);
-    if (result.action == DEMO_NAV_ACTION_REFRESH) {
-        menu_refresh();
-        ui_pixel_mascot_jump(s_mascot);
-    } else if (result.action == DEMO_NAV_ACTION_ENTER) {
-        const demo_entry_t *demo = &DEMOS[result.index];
-        ui_pixel_mascot_jump(s_mascot);
-        lv_obj_delete(s_menu_scr);
-        s_menu_scr = NULL;
-        s_mascot = NULL;
-        demo->enter();
-        bsp_lvgl_unlock();
-
-        esp_err_t e = demo->start ? demo->start() : ESP_OK;
-        if (e != ESP_OK) {
-            ESP_LOGE(TAG, "%s 页面启动失败: %s", demo->name, esp_err_to_name(e));
-        }
-        return;
-    }
+    badge_state_view(state, now_ms, battery, &view);
+    view.avatar_pixels = badge_profile_avatar_pixels();
+    view.avatar_present = badge_profile_avatar_present();
+    view.avatar_revision = badge_profile_avatar_revision();
+    badge_ui_refresh(&view, (uint32_t)(now_ms / BADGE_UI_TICK_MS));
     bsp_lvgl_unlock();
 }
 
-static void input_task(void *arg) {
+static void queue_profile_event(badge_state_t *state, uint64_t now_ms)
+{
+    badge_event_t event;
+
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_PROFILE;
+    event.data.profile = *badge_profile_text();
+    apply_state_event(state, &event, now_ms);
+}
+
+static void app_task(void *arg)
+{
+    badge_state_t state;
+    badge_battery_input_t battery = { .available = false, .percent = 0U };
+    uint64_t now_ms = badge_now_ms();
+    uint64_t next_tick_ms = now_ms;
+    uint64_t next_ui_ms = now_ms;
+    uint64_t next_battery_ms = now_ms + BADGE_BATTERY_SAMPLE_MS;
+    bool battery_supported = bsp_battery_soc() >= 0;
+
     (void)arg;
-    input_event_t input;
+    badge_state_init(&state, now_ms);
+    {
+        badge_event_t profile;
+
+        memset(&profile, 0, sizeof(profile));
+        profile.type = BADGE_EVENT_PROFILE;
+        profile.data.profile = *badge_profile_text();
+        badge_state_apply(&state, &profile, now_ms, NULL);
+    }
+
+    if (bsp_lvgl_lock(1000)) {
+        if (!badge_ui_init()) {
+            ESP_LOGE(TAG, "UI init failed");
+        }
+        bsp_lvgl_unlock();
+    }
+    render_ui(&state, &battery, now_ms);
+
     for (;;) {
-        if (xQueueReceive(s_input_queue, &input, portMAX_DELAY) == pdTRUE) {
-            process_input(&input);
+        control_event_t control;
+        bool received = xQueueReceive(s_control_queue, &control,
+                                      pdMS_TO_TICKS(BADGE_LOOP_TICK_MS)) == pdTRUE;
+        bool dirty = false;
+
+        now_ms = badge_now_ms();
+
+        if (received) {
+            badge_event_t event;
+            memset(&event, 0, sizeof(event));
+
+            switch (control.type) {
+            case CONTROL_KEY:
+                if (control.data.key.event == BSP_BTN_LONG && control.data.key.btn == BSP_BTN_OK) {
+                    event.type = BADGE_EVENT_KEY_OK_LONG;
+                } else if (control.data.key.btn == BSP_BTN_UP) {
+                    event.type = BADGE_EVENT_KEY_UP;
+                } else if (control.data.key.btn == BSP_BTN_DOWN) {
+                    event.type = BADGE_EVENT_KEY_DOWN;
+                } else {
+                    event.type = BADGE_EVENT_KEY_OK;
+                }
+                break;
+            case CONTROL_BLE_READY:
+                badge_state_set_ble_ready(&state, control.data.ble_ready);
+                dirty = true;
+                break;
+            case CONTROL_BLE_CONNECTED:
+                event.type = BADGE_EVENT_BLE_CONNECTED;
+                break;
+            case CONTROL_BLE_DISCONNECTED:
+                event.type = BADGE_EVENT_BLE_DISCONNECTED;
+                break;
+            case CONTROL_BLE_PASSKEY:
+                event.type = BADGE_EVENT_BLE_PASSKEY;
+                event.data.passkey = control.data.passkey;
+                break;
+            case CONTROL_BLE_SECURE:
+                event.type = BADGE_EVENT_BLE_SECURE;
+                break;
+            case CONTROL_BLE_UNSECURE:
+                event.type = BADGE_EVENT_BLE_UNSECURE;
+                break;
+            case CONTROL_SNAPSHOT:
+                event.type = BADGE_EVENT_SNAPSHOT;
+                event.data.snapshot = control.data.snapshot;
+                break;
+            case CONTROL_TC_CONFIG: {
+                badge_tc_config_t config;
+                uint8_t status = badge_tc_parse_config(control.data.tc_config.payload,
+                                                       control.data.tc_config.length, &config);
+                if (status == BADGE_TC_STATUS_DONE &&
+                    badge_tc_config_has_changes(&config)) {
+                    status = badge_profile_apply_config(&config);
+                    if (status == BADGE_TC_STATUS_DONE) {
+                        queue_profile_event(&state, now_ms);
+                        dirty = true;
+                    }
+                }
+                if (badge_ble_workcard_reply(control.data.tc_config.generation,
+                                             control.data.tc_config.type,
+                                             status) != ESP_OK) {
+                    ESP_LOGD(TAG, "workcard config reply not sent");
+                }
+                break;
+            }
+            case CONTROL_TC_IMAGE: {
+                uint8_t status = badge_profile_apply_png(control.data.tc_image.data,
+                                                         control.data.tc_image.length);
+                if (status == BADGE_TC_STATUS_DONE) {
+                    queue_profile_event(&state, now_ms);
+                    dirty = true;
+                }
+                if (badge_ble_workcard_reply(control.data.tc_image.generation,
+                                             control.data.tc_image.type,
+                                             status) != ESP_OK) {
+                    ESP_LOGD(TAG, "workcard image reply not sent");
+                }
+                break;
+            }
+            case CONTROL_TC_STATUS:
+                if (badge_ble_workcard_reply(control.data.tc_status.generation,
+                                             control.data.tc_status.type,
+                                             control.data.tc_status.status) != ESP_OK) {
+                    ESP_LOGD(TAG, "workcard status reply not sent");
+                }
+                break;
+            default:
+                break;
+            }
+            if (event.type != BADGE_EVENT_TICK) {
+                /* Use the explicit event type even when it is zero (none here). */
+                apply_state_event(&state, &event, now_ms);
+                dirty = true;
+            }
+        }
+
+        if (now_ms >= next_tick_ms) {
+            badge_event_t tick;
+            memset(&tick, 0, sizeof(tick));
+            tick.type = BADGE_EVENT_TICK;
+            apply_state_event(&state, &tick, now_ms);
+            next_tick_ms = now_ms + BADGE_LOOP_TICK_MS;
+            dirty = true;
+        }
+
+        if (battery_supported && now_ms >= next_battery_ms) {
+            int soc = bsp_battery_soc();
+            if (soc >= 0 && soc <= 100) {
+                battery.available = true;
+                battery.percent = (uint8_t)soc;
+            } else {
+                battery.available = false;
+                battery.percent = 0U;
+            }
+            next_battery_ms = now_ms + BADGE_BATTERY_SAMPLE_MS;
+            dirty = true;
+        }
+
+        if (dirty || now_ms >= next_ui_ms) {
+            render_ui(&state, &battery, now_ms);
+            next_ui_ms = now_ms + BADGE_UI_TICK_MS;
         }
     }
 }
 
-static esp_err_t input_dispatch_init(void) {
-    s_input_queue = xQueueCreate(INPUT_QUEUE_DEPTH, sizeof(input_event_t));
-    if (!s_input_queue) return ESP_ERR_NO_MEM;
-    if (xTaskCreate(input_task, "demo_input", 4096, NULL, 5, &s_input_task) != pdPASS) {
-        vQueueDelete(s_input_queue);
-        s_input_queue = NULL;
-        return ESP_ERR_NO_MEM;
+static esp_err_t init_nvs(void)
+{
+    esp_err_t err = nvs_flash_init();
+
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK_WITHOUT_ABORT(nvs_flash_erase());
+        err = nvs_flash_init();
     }
-    return ESP_OK;
+    return err;
 }
 
-static void input_dispatch_deinit(void) {
-    s_input_ready = false;
-    if (s_input_task) {
-        vTaskDelete(s_input_task);
-        s_input_task = NULL;
-    }
-    if (s_input_queue) {
-        vQueueDelete(s_input_queue);
-        s_input_queue = NULL;
-    }
-}
+void app_main(void)
+{
+    esp_err_t err;
 
-// Waking from deep sleep by key reboots the chip while that key is still held: the
-// button component starts a few hundred milliseconds later, registers a press that
-// is already down, and grades it a long press once it has been down for its
-// threshold (500 ms here), so an unintended action fires almost immediately. Drop
-// key actions until that press comes up; the deadline is only a safety net so a
-// stuck key cannot leave the pad dead. The state machine lives in key_guard.h so it
-// can be unit-tested without the rest of the demo.
-#define KEY_GUARD_MAX_US (10LL * 1000 * 1000)
-static key_guard_t s_key_guard;
+    ESP_LOGI(TAG, "OpenCode Badge %s starting", BADGE_FW_VERSION);
+    badge_default_name();
 
-// button callbacks run on the shared esp_timer task; enqueue only and return immediately.
-static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user) {
-    (void)user;
-    // Consume the guard before the readiness check: a release can arrive after the
-    // post-init voltage sample but before input dispatch is ready, and dropping it
-    // here would leave the guard armed to swallow the next real press.
-    const bool was_armed = s_key_guard.armed;
-    if (key_guard_consume(&s_key_guard, ev == BSP_BTN_RELEASE, esp_timer_get_time())) {
-        // The release and the deadline both arrive on this task; log the disarm
-        // transition once it happens.
-        if (was_armed && !s_key_guard.armed) {
-            ESP_LOGI(TAG, "唤醒键已松手,按键恢复响应");
-        }
+    err = init_nvs();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS init failed: %s", esp_err_to_name(err));
         return;
     }
-    if (!s_input_ready || !s_input_queue) return;
-    const input_event_t input = { .btn = btn, .event = ev };
-    (void)xQueueSend(s_input_queue, &input, 0);
-}
+    badge_profile_init();
 
-void app_main(void) {
-    ESP_LOGI(TAG, "FoloToy AI Passport BSP demo 启动");
-    const uint32_t wake_causes = esp_sleep_get_wakeup_causes();
-    if (wake_causes & ~(1u << ESP_SLEEP_WAKEUP_UNDEFINED)) {
-        ESP_LOGI(TAG, "休眠唤醒原因位图: 0x%02x", (unsigned)wake_causes);
-    }
-    // 按键唤醒时,那颗键在整个启动期间还按着。先挡住它的动作(见 on_key)。
-    if (wake_causes & (1u << ESP_SLEEP_WAKEUP_GPIO)) {
-        key_guard_arm(&s_key_guard, esp_timer_get_time(), KEY_GUARD_MAX_US);
-        ESP_LOGI(TAG, "按键唤醒:先屏蔽按键动作,直到那颗键松手");
-    }
-
-    bsp_i2c_init();
-    bsp_i2c_scan();
-
-    // 屏幕是本 demo 的 UI 载体,失败就没有菜单可言 —— 打清楚日志后退出,
-    // 不做"串口菜单"降级(那会让本文件复杂一倍,违背参考示例的初衷)。
-    if (bsp_display_init() != ESP_OK || !bsp_lvgl_init()) {
-        ESP_LOGE(TAG, "显示/LVGL 初始化失败,demo 无法继续。"
-                      "检查 SPI 接线(MOSI=%d SCLK=%d CS=%d DC=%d BL=%d)",
-                 BSP_LCD_MOSI, BSP_LCD_SCLK, BSP_LCD_CS, BSP_LCD_DC, BSP_LCD_BL);
+    (void)bsp_i2c_init();
+    if (bsp_display_init() != ESP_OK || bsp_lvgl_init() == NULL) {
+        ESP_LOGE(TAG, "display/LVGL init failed");
         return;
     }
     bsp_display_backlight(100);
 
-    demo_navigation_init(&s_navigation, DEMO_COUNT);
+    if (bsp_battery_init() != ESP_OK) {
+        ESP_LOGW(TAG, "battery gauge not detected; hiding battery indicator");
+    }
 
-    // 其余外设单项失败不阻塞:菜单里标 [FAIL],其他项照常可测。
-    s_ok[0] = true;                                   // Display 已确认可用
-    esp_err_t input_err = input_dispatch_init();
-    esp_err_t button_err = input_err == ESP_OK
-                         ? bsp_button_init(on_key, NULL)
-                         : ESP_ERR_INVALID_STATE;
-    s_ok[1] = input_err == ESP_OK && button_err == ESP_OK;
-    if (input_err != ESP_OK) {
-        ESP_LOGE(TAG, "按键事件任务创建失败: %s", esp_err_to_name(input_err));
-    } else if (button_err != ESP_OK) {
-        ESP_LOGE(TAG, "按键初始化失败: %s", esp_err_to_name(button_err));
-        input_dispatch_deinit();
-    } else if (s_key_guard.armed) {
-        // 若唤醒键在按键驱动启动前就已松手,组件不会产生 release 事件,守卫会一直
-        // 拦到兜底。初始化完成后按真实电压同步一次:已松手立即撤防。
-        const bool released = bsp_button_read_mv() >= BSP_BTN_MV_RELEASED_MIN;
-        key_guard_sync_released(&s_key_guard, released);
-        if (!s_key_guard.armed) {
-            ESP_LOGI(TAG, "唤醒键在按键驱动启动前已松手,提前撤防");
+    s_control_queue = xQueueCreate(BADGE_CONTROL_QUEUE_DEPTH, sizeof(control_event_t));
+    if (s_control_queue == NULL) {
+        ESP_LOGE(TAG, "control queue allocation failed");
+        return;
+    }
+    if (xTaskCreate(app_task, "badge_app", BADGE_APP_TASK_STACK, NULL,
+                    BADGE_APP_TASK_PRIORITY, &s_app_task) != pdPASS) {
+        ESP_LOGE(TAG, "app task creation failed");
+        vQueueDelete(s_control_queue);
+        s_control_queue = NULL;
+        return;
+    }
+
+    err = bsp_button_init(on_key, NULL);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "buttons unavailable: %s", esp_err_to_name(err));
+    }
+
+    {
+        const badge_ble_config_t config = {
+            .event_cb = on_ble_event,
+            .event_context = NULL,
+        };
+        control_event_t ready;
+
+        memset(&ready, 0, sizeof(ready));
+        ready.type = CONTROL_BLE_READY;
+        err = badge_ble_init(&config);
+        if (err == ESP_OK) {
+            err = badge_ble_start();
+        }
+        ready.data.ble_ready = err == ESP_OK;
+        enqueue_control(&ready);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "BLE init/start failed: %s", esp_err_to_name(err));
         }
     }
-    s_ok[2] = (bsp_audio_init() == ESP_OK);
-    s_ok[3] = (bsp_battery_init() == ESP_OK);
-    s_ok[4] = true;                                    // 页面内按需初始化并显示错误
-    s_ok[5] = true;
-    s_ok[6] = true;
 
-    if (bsp_lvgl_lock(1000)) {
-        enter_menu();
-        bsp_lvgl_unlock();
-        s_input_ready = true;
-    }
-
-    ESP_LOGI(TAG, "就绪:Display=%d Button=%d Audio=%d Battery=%d",
-             s_ok[0], s_ok[1], s_ok[2], s_ok[3]);
+    ESP_LOGI(TAG, "ready: device=%s", s_device_name);
 }
