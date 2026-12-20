@@ -40,7 +40,6 @@ static const uint32_t s_sprite_palette[16] = {
 static lv_obj_t *s_screen;
 static lv_obj_t *s_pages[UI_PAGE_COUNT_BADGE];
 static lv_obj_t *s_dots[UI_PAGE_COUNT_BADGE];
-static lv_obj_t *s_host_label;
 static lv_obj_t *s_link_dot;
 static lv_obj_t *s_batt_root;
 static lv_obj_t *s_batt_label;
@@ -247,11 +246,9 @@ static uint32_t header_dot_color(const badge_view_t *view)
 
 static void build_header(void)
 {
-    (void)add_label(s_screen, 14, 12, 86, "OPENCODE", &lv_font_montserrat_14, COL_ACCENT,
+    (void)add_label(s_screen, 14, 12, 100, "AI PASSPORT", &lv_font_montserrat_14, COL_ACCENT,
                     LV_TEXT_ALIGN_LEFT);
-    s_link_dot = add_box(s_screen, 103, 18, 6, 6, COL_DIM, 3, COL_DIM, 0);
-    s_host_label = add_label(s_screen, 112, 12, 54, "NO HOST", &lv_font_montserrat_14, COL_DIM,
-                             LV_TEXT_ALIGN_LEFT);
+    s_link_dot = add_box(s_screen, 116, 18, 6, 6, COL_DIM, 3, COL_DIM, 0);
 
     s_batt_root = add_box(s_screen, 166, 12, 60, 18, COL_BG, 0, COL_BG, 0);
     if (s_batt_root != NULL) {
@@ -291,24 +288,24 @@ static void build_companion_page(void)
     /* Profile header: avatar on the left, name / designation beside it and
      * the email across the bottom. Editable from the AI Passport app over the
      * TRAECARD service. */
-    profile_card = add_box(page, UI_MARGIN, 40, UI_CONTENT_W, 110, COL_CARD, 12, COL_LINE, 1);
+    profile_card = add_box(page, UI_MARGIN, 40, UI_CONTENT_W, 124, COL_CARD, 12, COL_LINE, 1);
     if (profile_card != NULL) {
-        s_profile_name = add_label(profile_card, 76, 6, 124, "Your Name",
+        s_profile_name = add_label(profile_card, 96, 8, 104, "Your Name",
                                    &lv_font_montserrat_20, COL_TEXT, LV_TEXT_ALIGN_LEFT);
-        s_profile_title = add_wrap_label_align(profile_card, 76, 32, 124, 32, "Designation",
+        s_profile_title = add_wrap_label_align(profile_card, 96, 32, 104, 32, "Designation",
                                                &lv_font_montserrat_14, COL_ACCENT,
                                                LV_TEXT_ALIGN_LEFT);
-        s_profile_email = add_label(profile_card, 8, 78, 192, "you@example.com",
+        s_profile_email = add_label(profile_card, 8, 98, 192, "you@example.com",
                                     &lv_font_montserrat_14, COL_DIM, LV_TEXT_ALIGN_LEFT);
     }
-    (void)add_box(page, 23, 49, BADGE_AVATAR_SIZE + 2, BADGE_AVATAR_SIZE + 2, COL_BG, 10,
+    (void)add_box(page, 23, 47, BADGE_AVATAR_SIZE + 2, BADGE_AVATAR_SIZE + 2, COL_BG, 10,
                   COL_LINE, 1);
-    s_avatar_placeholder = add_label(page, 24, 50 + (BADGE_AVATAR_SIZE - UI_LINE_H_14) / 2,
+    s_avatar_placeholder = add_label(page, 24, 48 + (BADGE_AVATAR_SIZE - UI_LINE_H_14) / 2,
                                      BADGE_AVATAR_SIZE, "PHOTO", &lv_font_montserrat_14, COL_DIM,
                                      LV_TEXT_ALIGN_CENTER);
     s_avatar_image = lv_image_create(page);
     if (s_avatar_image != NULL) {
-        lv_obj_set_pos(s_avatar_image, 24, 50);
+        lv_obj_set_pos(s_avatar_image, 24, 48);
         lv_obj_set_size(s_avatar_image, BADGE_AVATAR_SIZE, BADGE_AVATAR_SIZE);
         memset(&s_avatar_dsc, 0, sizeof(s_avatar_dsc));
         s_avatar_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
@@ -340,15 +337,15 @@ static void build_companion_page(void)
     }
 
     x = 120;
-    s_mood_label = add_label(page, x, 152, 104, "OFFLINE", &lv_font_montserrat_20, COL_DIM,
+    s_mood_label = add_label(page, x, 166, 104, "OFFLINE", &lv_font_montserrat_14, COL_DIM,
                              LV_TEXT_ALIGN_LEFT);
-    s_companion_host = add_wrap_label_align(page, x, 176, 104, 48, "Waiting for secure link",
+    s_companion_host = add_wrap_label_align(page, x, 182, 104, 48, "Waiting for secure link",
                                             &lv_font_montserrat_14, COL_DIM, LV_TEXT_ALIGN_LEFT);
-    s_companion_stat_a = add_label(page, x, 226, 104, "--", &lv_font_montserrat_14, COL_TEXT,
+    s_companion_stat_a = add_label(page, x, 232, 104, "--", &lv_font_montserrat_14, COL_TEXT,
                                    LV_TEXT_ALIGN_LEFT);
-    s_companion_stat_b = add_label(page, x, 244, 104, "--", &lv_font_montserrat_14, COL_TEXT,
+    s_companion_stat_b = add_label(page, x, 248, 104, "--", &lv_font_montserrat_14, COL_TEXT,
                                    LV_TEXT_ALIGN_LEFT);
-    s_companion_stat_c = add_label(page, x, 262, 104, "--", &lv_font_montserrat_14, COL_DIM,
+    s_companion_stat_c = add_label(page, x, 264, 104, "--", &lv_font_montserrat_14, COL_DIM,
                                    LV_TEXT_ALIGN_LEFT);
 }
 
@@ -405,7 +402,7 @@ static void build_alerts_page(void)
 static void build_link_page(void)
 {
     static const char *const keys[9] = {
-        "HOST", "OPENCODE", "LINK", "WIFI", "DEVICE", "BATTERY", "SCREENS", "REFRESH",
+        "HOST", "VERSION", "LINK", "WIFI", "DEVICE", "BATTERY", "SCREENS", "REFRESH",
         "SCREEN OFF",
     };
     lv_obj_t *page = s_pages[BADGE_SCREEN_LINK];
@@ -508,9 +505,6 @@ static void refresh_header(const badge_view_t *view)
 {
     uint32_t dot = header_dot_color(view);
 
-    if (s_host_label != NULL) {
-        set_text(s_host_label, view->has_snapshot && view->host[0] != '\0' ? view->host : "NO HOST");
-    }
     set_bg(s_link_dot, dot);
 
     if (s_batt_root != NULL) {
@@ -549,7 +543,7 @@ static void refresh_profile(const badge_view_t *view)
 
         lv_text_get_size(&measured, name, &lv_font_montserrat_20, 0, 0, LV_COORD_MAX,
                          LV_TEXT_FLAG_NONE);
-        use_small_name_font = measured.x > 124;
+        use_small_name_font = measured.x > 104;
     }
     if (s_profile_name != NULL && use_small_name_font != s_profile_name_small) {
         const lv_font_t *font = use_small_name_font ? &lv_font_montserrat_14
@@ -629,7 +623,7 @@ static void refresh_companion(const badge_view_t *view, uint32_t frame)
         if (view->net_state == BADGE_NET_CONNECTING) {
             set_text(s_companion_host, "Connecting to Wi-Fi");
         } else if (view->net_state == BADGE_NET_ERROR) {
-            set_text(s_companion_host, "Wi-Fi / OpenCode error");
+            set_text(s_companion_host, "Wi-Fi / server error");
         } else if (view->net_state == BADGE_NET_CONNECTED) {
             if (!view->has_snapshot) {
                 set_text(s_companion_host, "Wi-Fi connected - waiting for data");
