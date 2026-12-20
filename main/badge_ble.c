@@ -28,6 +28,7 @@
 #include "services/gatt/ble_svc_gatt.h"
 
 #include "badge_line.h"
+#include "badge_png.h"
 #include "badge_ble_store.h"
 #include "badge_ble_lifecycle.h"
 #endif
@@ -171,7 +172,8 @@ static uint16_t s_tc_notify_value_handle;
 static uint8_t s_own_addr_type;
 static badge_tc_frame_parser_t s_tc_parser;
 static badge_tc_image_stream_t s_tc_image_stream;
-static uint8_t s_tc_image_buffer[BADGE_TC_IMAGE_MAX];
+static badge_png_stream_t s_tc_png_stream;
+static uint16_t s_tc_avatar_stage[BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE];
 static uint8_t s_tc_identity[BADGE_TC_IDENTITY_LENGTH];
 static struct ble_npl_event s_delete_bonds_event;
 static struct ble_npl_event s_termination_recovery_event;
@@ -487,6 +489,12 @@ static void badge_tc_emit_status(uint32_t generation, uint8_t type, uint8_t stat
     badge_emit(&event);
 }
 
+static bool badge_tc_png_data(void *context, const uint8_t *data, size_t length)
+{
+    (void)context;
+    return badge_png_stream_feed(&s_tc_png_stream, data, length);
+}
+
 static void badge_tc_on_frame(void *context, uint8_t type, const uint8_t *payload,
                               size_t length)
 {
@@ -515,23 +523,32 @@ static void badge_tc_on_frame(void *context, uint8_t type, const uint8_t *payloa
     }
     case BADGE_TC_TYPE_IMAGE: {
         uint8_t status = BADGE_TC_STATUS_BAD_FRAME;
-        badge_tc_stream_result_t result =
-            badge_tc_image_stream_feed(&s_tc_image_stream, payload, length, &status);
+        badge_tc_stream_result_t result;
 
+        if (payload != NULL && length > 0U && payload[0] == 0x00U) {
+            badge_png_stream_init(&s_tc_png_stream, s_tc_avatar_stage);
+        }
+        result = badge_tc_image_stream_feed(&s_tc_image_stream, payload, length, &status);
         if (result == BADGE_TC_STREAM_DONE) {
-            const badge_ble_event_t event = {
-                .type = BADGE_BLE_EVENT_TC_IMAGE,
-                .data.tc_image = {
-                    .data = s_tc_image_buffer,
-                    .length = s_tc_image_stream.length,
-                    .type = type,
-                    .connection_generation = feed->generation,
-                },
-            };
-            xSemaphoreTake(s_ble.mutex, portMAX_DELAY);
-            s_ble.tc_pending_reply = true;
-            xSemaphoreGive(s_ble.mutex);
-            badge_emit(&event);
+            if (!badge_png_stream_finish(&s_tc_png_stream)) {
+                badge_tc_emit_status(feed->generation, type, BADGE_TC_STATUS_DECODE);
+                break;
+            }
+            {
+                const badge_ble_event_t event = {
+                    .type = BADGE_BLE_EVENT_TC_IMAGE,
+                    .data.tc_image = {
+                        .data = (const uint8_t *)s_tc_avatar_stage,
+                        .length = sizeof(s_tc_avatar_stage),
+                        .type = type,
+                        .connection_generation = feed->generation,
+                    },
+                };
+                xSemaphoreTake(s_ble.mutex, portMAX_DELAY);
+                s_ble.tc_pending_reply = true;
+                xSemaphoreGive(s_ble.mutex);
+                badge_emit(&event);
+            }
         } else if (result == BADGE_TC_STREAM_ERROR) {
             badge_tc_emit_status(feed->generation, type, status);
         }
@@ -1672,8 +1689,8 @@ esp_err_t badge_ble_init(const badge_ble_config_t *config)
                                       sizeof(s_tc_identity));
     }
     badge_tc_frame_parser_init(&s_tc_parser);
-    badge_tc_image_stream_init(&s_tc_image_stream, s_tc_image_buffer,
-                               sizeof(s_tc_image_buffer));
+    badge_tc_image_stream_init(&s_tc_image_stream, badge_tc_png_data, NULL);
+    badge_png_stream_init(&s_tc_png_stream, s_tc_avatar_stage);
 
     rc = badge_ble_lifecycle_init(&lifecycle_ops, &retry_safe);
     if (rc != 0) {

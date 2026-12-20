@@ -22,8 +22,8 @@ or pixel theme are reused.
      state, tool, and age.
   3. **Alerts** - up to three pending permission requests or questions with session
      id. Display only: approvals and answers stay in OpenCode on the host.
-  4. **Link & Info** - host, OpenCode version, BLE link state, firmware version,
-     battery, and button controls.
+  4. **Link & Info** - host, OpenCode version, BLE link state, Wi-Fi/OpenCode
+     state, firmware version, battery, and button controls.
 - Profile and avatar editing from the official FoloToy AI Passport app over the
   TRAECARD BLE service, advertised alongside the OpenCode NUS service so the app
   lists the badge as a Passport. Changes are stored in NVS and survive reboot.
@@ -38,8 +38,15 @@ or pixel theme are reused.
   detected or returns an invalid value.
 - BLE Nordic UART Service with LE Secure Connections passkey pairing. The passkey is
   shown in a full-screen pairing overlay and expires after 90 seconds.
-- Read-only bridge (`host/opencode_bridge.py`) using HTTP Basic auth with username
-  `opencode` and `OPENCODE_SERVER_PASSWORD`; it never posts approvals or answers.
+- **Badge Wi-Fi mode**: the badge joins a 2.4 GHz Wi-Fi network and polls the
+  OpenCode server directly over the LAN with HTTP Basic auth (username `opencode`).
+  No bridge process or computer Bluetooth connection is needed after setup. Wi-Fi
+  and OpenCode settings are configured once over the encrypted BLE link with
+  `host/configure_badge.py`, stored in NVS, and shown on the Link & Info screen.
+  The poll interval defaults to 2 seconds and is configurable.
+- Optional computer bridge (`host/opencode_bridge.py`) for setups without badge
+  Wi-Fi: it polls OpenCode and sends the same snapshots over BLE NUS, also read-only
+  and never posting approvals or answers.
 - Power friendly backlight policy: full brightness on activity, dim after 15 s, off
   after 45 s; any button or a pairing request wakes the screen.
 
@@ -70,6 +77,11 @@ All BLE lines are newline-delimited ASCII JSON and fit in one bounded line buffe
   `refresh` when `OK` is clicked.
 - Non-ASCII text from OpenCode is reduced to `?` because the badge uses Montserrat
   Latin fonts; control characters are sanitized before rendering.
+- Config line (sent by `host/configure_badge.py`):
+  `{"type":"config","v":1,"wifi_ssid":"...","wifi_password":"...","opencode_url":"http://LAN-IP:4096","opencode_password":"...","interval":2}`
+  plus `clear_wifi`/`clear_opencode`. Credentials are parsed as raw UTF-8 and
+  never logged. The badge answers `{"type":"config_ack","v":1,"ok":true}` or
+  `{"type":"config_ack","v":1,"ok":false,"error":"..."}`.
 
 ### AI Passport app (TRAECARD)
 
@@ -85,10 +97,11 @@ All BLE lines are newline-delimited ASCII JSON and fit in one bounded line buffe
     unsupported keys are ignored. Device replies use `[type][status]`, where
     `0x00` is ACK, `0x01` DONE and `0x10..0x1D` are errors.
   - `type 0x02` IMAGE: streamed as BEGIN `[0x00][u32 LE length]`, DATA
-    `[0x01][<=220 bytes]` and END `[0x02]`. The badge accumulates up to 48 KiB,
-    decodes the official 96x156 RGB PNG avatar, saves it to NVS and replies DONE.
-    Streams over 48 KiB return `0x15`; other image formats (for example full-screen
-    JPEG) fail decoding with `0x17`.
+    `[0x01][<=220 bytes]` and END `[0x02]`. The badge decodes the official 96x156
+    RGB PNG avatar incrementally as DATA arrives (no whole-image buffer; 48 KiB
+    protocol cap), saves the 60x60 RGB565 result to NVS and replies DONE. Streams
+    over 48 KiB return `0x15`; other image formats (for example full-screen JPEG)
+    fail decoding with `0x17`.
   - `type 0x03` SCORE (boot music) and `type 0x07` CONTROL are not supported and
     return `0x18`.
 - IDENTITY returns 72 bytes: version 1, provisioned bit 0, 12-hex serial derived
@@ -99,10 +112,48 @@ All BLE lines are newline-delimited ASCII JSON and fit in one bounded line buffe
   requests LE Secure Connections pairing on connect for the OpenCode NUS link, whose
   snapshot traffic and commands require the authenticated, bonded passkey link.
 
-## Host bridge
+## Badge Wi-Fi setup (recommended)
 
-Requirements: Python 3.10+ for the standard-library-only bridge. BLE sending also
-needs the optional `bleak` package.
+The badge supports only **2.4 GHz Wi-Fi**. Your OpenCode server must listen on an
+address reachable from the LAN (not only `127.0.0.1`) and the computer firewall
+must allow the port (default `4096`). For example, verify from another device on
+the same network:
+
+```bash
+curl -u "opencode:$OPENCODE_SERVER_PASSWORD" http://192.168.1.20:4096/session
+```
+
+1. Pair/bond the badge from your computer's Bluetooth settings. It advertises as
+   `OpenCode-XXYYZZ`; enter the six-digit passkey shown on the badge.
+2. Install `bleak` once: `python3 -m pip install bleak`.
+3. Send the Wi-Fi and OpenCode settings from the repository:
+
+```bash
+cd /home/hafriz/ai-passport
+python3 host/configure_badge.py \
+  --wifi-ssid 'HomeWiFi' \
+  --wifi-password 'your-wifi-password' \
+  --opencode-url 'http://192.168.1.20:4096' \
+  --opencode-password "$OPENCODE_SERVER_PASSWORD"
+```
+
+`--opencode-password` defaults to `OPENCODE_SERVER_PASSWORD`; if either password
+is omitted in a terminal, the script prompts without echoing. Preview the config
+without sending (passwords are redacted) with `--dry-run`. Other options:
+`--interval SECONDS` (1-3600, default 2), `--clear-wifi`, `--clear-opencode`.
+
+After saving, the badge connects to Wi-Fi automatically and polls OpenCode
+directly; the companion and sessions update without running `opencode_bridge.py`
+or keeping a computer Bluetooth connection. The Link & Info screen shows the
+`WIFI` state (`CONNECTED`, `CONNECTING`, `ERROR`, `NOT SET`). The badge still
+accepts one BLE connection at a time for profile sync/setup, while Wi-Fi polling
+continues independently.
+
+## Optional computer BLE bridge
+
+If you do not configure badge Wi-Fi, the badge can still be monitored by a
+computer running the bridge over BLE. Requirements: Python 3.10+ for the
+standard-library-only bridge. BLE sending also needs the optional `bleak` package.
 
 ```bash
 python3 -m pip install bleak   # only needed for BLE output
@@ -153,10 +204,11 @@ the archived verified bundle under `build/firmware/<sha256>/`. Flashing is a sep
 explicitly authorized step; the build itself does not program a device.
 
 Host tests cover OpenCode snapshot protocol parsing/formatting, state/power/navigation
-logic, pixel sprite surface layout, TRAECARD frame reassembly, config JSON limits,
-image streaming and identity encoding, PNG avatar decoding/unfiltering/CRC checks,
-profile state updates, and bridge snapshot mapping/auth/chunking with a local mock
-OpenCode server.
+logic, Wi-Fi/OpenCode state gating, pixel sprite surface layout, TRAECARD frame
+reassembly, config JSON limits, image streaming and identity encoding, PNG avatar
+decoding/unfiltering/CRC checks, profile state updates, badge-direct OpenCode JSON
+mapping/HTTP-date/auth parsing, the BLE configuration script, and bridge snapshot
+mapping/auth/chunking with a local mock OpenCode server.
 
 ## Hardware notes
 
@@ -190,6 +242,15 @@ OpenCode server.
   in the email/contact line as sent.
 - Profile text is sanitized to printable ASCII because the UI uses built-in
   Montserrat fonts; non-ASCII characters are shown as `?`.
-- On-device rendering, BLE pairing, profile sync from the phone app, button feel,
-  and battery readings require hardware validation and are not proven by host tests
-  or a successful build.
+- Badge Wi-Fi uses plain HTTP on the local network only; HTTPS, remote Internet
+  servers and captive-portal/BLUFI Wi-Fi provisioning are not implemented. Wi-Fi and
+  OpenCode credentials are stored in NVS without flash encryption.
+- Direct OpenCode polling fetches `/session`, `/session/{id}/message` for the three
+  newest sessions, `/session/status`, `/permission` and `/question`; each HTTP body
+  is capped at 32 KiB and requests time out after 4 seconds. Wi-Fi stays associated
+  while the badge is powered, which reduces battery life compared with BLE-only
+  operation.
+- On-device rendering, BLE pairing, profile sync from the phone app, Wi-Fi
+  association/HTTP polling against a live OpenCode server, button feel, and battery
+  readings require hardware validation and are not proven by host tests or a
+  successful build.

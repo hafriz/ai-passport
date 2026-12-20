@@ -25,8 +25,11 @@
 #include "lvgl.h"
 
 #include "badge_ble.h"
+#include "badge_net.h"
+#include "badge_png.h"
 #include "badge_profile.h"
 #include "badge_protocol.h"
+#include "badge_settings.h"
 #include "badge_state.h"
 #include "badge_ui.h"
 #include "badge_workcard.h"
@@ -52,6 +55,8 @@ typedef enum {
     CONTROL_TC_CONFIG,
     CONTROL_TC_IMAGE,
     CONTROL_TC_STATUS,
+    CONTROL_BLE_CONFIG,
+    CONTROL_NET_EVENT,
 } control_type_t;
 
 typedef struct {
@@ -81,6 +86,12 @@ typedef struct {
             uint8_t status;
             uint32_t generation;
         } tc_status;
+        badge_netcfg_t netcfg;
+        struct {
+            uint8_t state;
+            bool has_snapshot;
+            badge_snapshot_t snapshot;
+        } net;
     } data;
 } control_event_t;
 
@@ -151,13 +162,20 @@ static void on_ble_event(const badge_ble_event_t *event, void *context)
         control.type = event->data.encryption.secure ? CONTROL_BLE_SECURE : CONTROL_BLE_UNSECURE;
         break;
     case BADGE_BLE_EVENT_RX_LINE:
-        if (event->data.rx_line.data == NULL || event->data.rx_line.length == 0U ||
-            !badge_protocol_parse_snapshot(event->data.rx_line.data,
-                                           event->data.rx_line.length,
-                                           &control.data.snapshot)) {
+        if (event->data.rx_line.data == NULL || event->data.rx_line.length == 0U) {
             return;
         }
-        control.type = CONTROL_SNAPSHOT;
+        if (badge_protocol_parse_snapshot(event->data.rx_line.data,
+                                          event->data.rx_line.length,
+                                          &control.data.snapshot)) {
+            control.type = CONTROL_SNAPSHOT;
+        } else if (badge_protocol_parse_config(event->data.rx_line.data,
+                                                event->data.rx_line.length,
+                                                &control.data.netcfg)) {
+            control.type = CONTROL_BLE_CONFIG;
+        } else {
+            return;
+        }
         break;
     case BADGE_BLE_EVENT_TC_CONFIG:
         control.type = CONTROL_TC_CONFIG;
@@ -183,6 +201,21 @@ static void on_ble_event(const badge_ble_event_t *event, void *context)
     case BADGE_BLE_EVENT_BOND_DELETE_RESULT:
     default:
         return;
+    }
+    enqueue_control(&control);
+}
+
+static void on_net_event(void *context, uint8_t state, const badge_snapshot_t *snapshot)
+{
+    control_event_t control;
+
+    (void)context;
+    memset(&control, 0, sizeof(control));
+    control.type = CONTROL_NET_EVENT;
+    control.data.net.state = state;
+    control.data.net.has_snapshot = snapshot != NULL;
+    if (snapshot != NULL) {
+        control.data.net.snapshot = *snapshot;
     }
     enqueue_control(&control);
 }
@@ -351,8 +384,14 @@ static void app_task(void *arg)
                 break;
             }
             case CONTROL_TC_IMAGE: {
-                uint8_t status = badge_profile_apply_png(control.data.tc_image.data,
-                                                         control.data.tc_image.length);
+                uint8_t status;
+                if (control.data.tc_image.length !=
+                    BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE * sizeof(uint16_t)) {
+                    status = BADGE_TC_STATUS_DECODE;
+                } else {
+                    status = badge_profile_apply_avatar(
+                        (const uint16_t *)control.data.tc_image.data);
+                }
                 if (status == BADGE_TC_STATUS_DONE) {
                     queue_profile_event(&state, now_ms);
                     dirty = true;
@@ -371,6 +410,44 @@ static void app_task(void *arg)
                     ESP_LOGD(TAG, "workcard status reply not sent");
                 }
                 break;
+            case CONTROL_BLE_CONFIG: {
+                badge_settings_result_t result = badge_settings_apply(&control.data.netcfg);
+                const char *error = NULL;
+                char ack[128];
+                size_t length;
+
+                if (result == BADGE_SETTINGS_INVALID) {
+                    error = "invalid config";
+                } else if (result == BADGE_SETTINGS_STORAGE) {
+                    error = "storage error";
+                }
+                length = badge_protocol_format_config_ack(ack, sizeof(ack),
+                                                          result == BADGE_SETTINGS_OK, error);
+                if (length > 0U && badge_ble_send(ack, length) != ESP_OK) {
+                    ESP_LOGD(TAG, "config ack not sent");
+                }
+                if (result == BADGE_SETTINGS_OK) {
+                    badge_net_apply_settings();
+                }
+                break;
+            }
+            case CONTROL_NET_EVENT: {
+                badge_event_t net_event;
+                badge_event_t snapshot_event;
+
+                memset(&net_event, 0, sizeof(net_event));
+                net_event.type = BADGE_EVENT_NET_STATE;
+                net_event.data.net_state = control.data.net.state;
+                apply_state_event(&state, &net_event, now_ms);
+                if (control.data.net.has_snapshot) {
+                    memset(&snapshot_event, 0, sizeof(snapshot_event));
+                    snapshot_event.type = BADGE_EVENT_SNAPSHOT_LOCAL;
+                    snapshot_event.data.snapshot = control.data.net.snapshot;
+                    apply_state_event(&state, &snapshot_event, now_ms);
+                }
+                dirty = true;
+                break;
+            }
             default:
                 break;
             }
@@ -434,6 +511,7 @@ void app_main(void)
         return;
     }
     badge_profile_init();
+    badge_settings_init();
 
     (void)bsp_i2c_init();
     if (bsp_display_init() != ESP_OK || bsp_lvgl_init() == NULL) {
@@ -482,6 +560,11 @@ void app_main(void)
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "BLE init/start failed: %s", esp_err_to_name(err));
         }
+    }
+
+    err = badge_net_start(on_net_event, NULL);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Wi-Fi/OpenCode task unavailable: %s", esp_err_to_name(err));
     }
 
     ESP_LOGI(TAG, "ready: device=%s", s_device_name);

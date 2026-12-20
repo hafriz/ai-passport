@@ -37,6 +37,37 @@ typedef struct {
     char email[BADGE_PROFILE_EMAIL_MAX];
 } badge_profile_text_t;
 
+/* Network/OpenCode configuration sent from the host config script over NUS. */
+#define BADGE_WIFI_SSID_MAX 33U
+#define BADGE_WIFI_PASSWORD_MAX 65U
+#define BADGE_OPENCODE_URL_MAX 129U
+#define BADGE_OPENCODE_PASSWORD_MAX 129U
+#define BADGE_NET_INTERVAL_DEFAULT 2U
+#define BADGE_NET_INTERVAL_MIN 1U
+#define BADGE_NET_INTERVAL_MAX 3600U
+
+typedef enum {
+    BADGE_NET_DISABLED = 0,
+    BADGE_NET_CONNECTING,
+    BADGE_NET_CONNECTED,
+    BADGE_NET_ERROR,
+} badge_net_state_t;
+
+typedef struct {
+    bool has_wifi_ssid;
+    bool has_wifi_password;
+    bool has_opencode_url;
+    bool has_opencode_password;
+    bool has_interval;
+    bool clear_wifi;
+    bool clear_opencode;
+    uint16_t interval_s;
+    char wifi_ssid[BADGE_WIFI_SSID_MAX];
+    char wifi_password[BADGE_WIFI_PASSWORD_MAX];
+    char opencode_url[BADGE_OPENCODE_URL_MAX];
+    char opencode_password[BADGE_OPENCODE_PASSWORD_MAX];
+} badge_netcfg_t;
+
 typedef enum {
     BADGE_OVERALL_OFFLINE = 0,
     BADGE_OVERALL_IDLE,

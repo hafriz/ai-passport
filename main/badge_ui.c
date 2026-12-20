@@ -76,7 +76,7 @@ static lv_obj_t *s_alert_titles[BADGE_PROMPT_MAX];
 static lv_obj_t *s_alert_subs[BADGE_PROMPT_MAX];
 static lv_obj_t *s_alerts_empty;
 
-static lv_obj_t *s_link_values[8];
+static lv_obj_t *s_link_values[9];
 static lv_obj_t *s_pair_overlay;
 static lv_obj_t *s_pair_code;
 
@@ -215,6 +215,34 @@ static uint32_t link_color(badge_link_t link)
     default:
         return COL_RED;
     }
+}
+
+static uint32_t net_color(uint8_t state)
+{
+    switch (state) {
+    case BADGE_NET_CONNECTED:
+        return COL_GREEN;
+    case BADGE_NET_CONNECTING:
+        return COL_YELLOW;
+    case BADGE_NET_ERROR:
+        return COL_RED;
+    default:
+        return COL_DIM;
+    }
+}
+
+static uint32_t header_dot_color(const badge_view_t *view)
+{
+    if (view->net_state == BADGE_NET_CONNECTED || view->link == BADGE_LINK_SECURE) {
+        return COL_GREEN;
+    }
+    if (view->net_state == BADGE_NET_CONNECTING || view->link == BADGE_LINK_PAIRING) {
+        return COL_YELLOW;
+    }
+    if (view->net_state == BADGE_NET_ERROR) {
+        return COL_RED;
+    }
+    return link_color(view->link);
 }
 
 static void build_header(void)
@@ -376,18 +404,19 @@ static void build_alerts_page(void)
 
 static void build_link_page(void)
 {
-    static const char *const keys[8] = {
-        "HOST", "OPENCODE", "LINK", "DEVICE", "BATTERY", "SCREENS", "REFRESH", "SCREEN OFF",
+    static const char *const keys[9] = {
+        "HOST", "OPENCODE", "LINK", "WIFI", "DEVICE", "BATTERY", "SCREENS", "REFRESH",
+        "SCREEN OFF",
     };
     lv_obj_t *page = s_pages[BADGE_SCREEN_LINK];
     int i;
 
     (void)add_label(page, UI_MARGIN, 46, UI_CONTENT_W, "LINK & INFO", &lv_font_montserrat_20,
                     COL_TEXT, LV_TEXT_ALIGN_LEFT);
-    for (i = 0; i < 8; ++i) {
-        (void)add_label(page, UI_MARGIN, 84 + i * 25, 96, keys[i], &lv_font_montserrat_14,
+    for (i = 0; i < 9; ++i) {
+        (void)add_label(page, UI_MARGIN, 84 + i * 21, 96, keys[i], &lv_font_montserrat_14,
                         COL_DIM, LV_TEXT_ALIGN_LEFT);
-        s_link_values[i] = add_label(page, 114, 84 + i * 25, 110, "--", &lv_font_montserrat_14,
+        s_link_values[i] = add_label(page, 114, 84 + i * 21, 110, "--", &lv_font_montserrat_14,
                                      COL_TEXT, LV_TEXT_ALIGN_LEFT);
     }
 }
@@ -477,7 +506,7 @@ static void format_pair_code(uint32_t passkey, char *buffer, size_t capacity)
 
 static void refresh_header(const badge_view_t *view)
 {
-    uint32_t dot = link_color(view->link);
+    uint32_t dot = header_dot_color(view);
 
     if (s_host_label != NULL) {
         set_text(s_host_label, view->has_snapshot && view->host[0] != '\0' ? view->host : "NO HOST");
@@ -597,7 +626,18 @@ static void refresh_companion(const badge_view_t *view, uint32_t frame)
 
     badge_format_age(view->snapshot_age_s, age, sizeof(age));
     if (view->overall == BADGE_OVERALL_OFFLINE) {
-        if (view->link != BADGE_LINK_SECURE) {
+        if (view->net_state == BADGE_NET_CONNECTING) {
+            set_text(s_companion_host, "Connecting to Wi-Fi");
+        } else if (view->net_state == BADGE_NET_ERROR) {
+            set_text(s_companion_host, "Wi-Fi / OpenCode error");
+        } else if (view->net_state == BADGE_NET_CONNECTED) {
+            if (!view->has_snapshot) {
+                set_text(s_companion_host, "Wi-Fi connected - waiting for data");
+            } else {
+                (void)snprintf(buffer, sizeof(buffer), "Snapshot stale for %s", age);
+                set_text(s_companion_host, buffer);
+            }
+        } else if (view->link != BADGE_LINK_SECURE) {
             set_text(s_companion_host, "Waiting for secure link");
         } else if (!view->has_snapshot) {
             set_text(s_companion_host, "Connected - waiting for data");
@@ -731,23 +771,25 @@ static void refresh_link(const badge_view_t *view)
     set_text(s_link_values[1], view->oc_version[0] != '\0' ? view->oc_version : "--");
     set_text(s_link_values[2], badge_link_label(view->link));
     set_color(s_link_values[2], link_color(view->link));
+    set_text(s_link_values[3], badge_net_state_label(view->net_state));
+    set_color(s_link_values[3], net_color(view->net_state));
     (void)snprintf(buffer, sizeof(buffer), "Badge %s", BADGE_FW_VERSION);
-    set_text(s_link_values[3], buffer);
+    set_text(s_link_values[4], buffer);
 
     if (view->battery_available) {
         (void)snprintf(battery, sizeof(battery), "%u%%", (unsigned)view->battery_percent);
-        set_text(s_link_values[4], battery);
-        set_color(s_link_values[4], view->battery_bucket == BADGE_BATTERY_LOW
+        set_text(s_link_values[5], battery);
+        set_color(s_link_values[5], view->battery_bucket == BADGE_BATTERY_LOW
                                         ? COL_RED
                                         : (view->battery_bucket == BADGE_BATTERY_WARN ? COL_YELLOW
                                                                                       : COL_GREEN));
     } else {
-        set_text(s_link_values[4], "not detected");
-        set_color(s_link_values[4], COL_DIM);
+        set_text(s_link_values[5], "not detected");
+        set_color(s_link_values[5], COL_DIM);
     }
-    set_text(s_link_values[5], "UP / DOWN");
-    set_text(s_link_values[6], "OK click");
-    set_text(s_link_values[7], "OK long press");
+    set_text(s_link_values[6], "UP / DOWN");
+    set_text(s_link_values[7], "OK click");
+    set_text(s_link_values[8], "OK long press");
 }
 
 void badge_ui_refresh(const badge_view_t *view, uint32_t frame)

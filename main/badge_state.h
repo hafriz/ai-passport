@@ -60,6 +60,8 @@ typedef enum {
     BADGE_EVENT_BLE_SECURE,
     BADGE_EVENT_BLE_UNSECURE,
     BADGE_EVENT_PROFILE,
+    BADGE_EVENT_NET_STATE,
+    BADGE_EVENT_SNAPSHOT_LOCAL,
 } badge_event_type_t;
 
 typedef struct {
@@ -69,6 +71,7 @@ typedef struct {
         badge_profile_text_t profile;
         uint32_t passkey;
         int status;
+        uint8_t net_state;
     } data;
 } badge_event_t;
 
@@ -97,6 +100,7 @@ typedef struct {
     uint64_t last_activity_ms;
     uint64_t refresh_until_ms;
     badge_profile_text_t profile;
+    uint8_t net_state;
 } badge_state_t;
 
 typedef struct {
@@ -136,6 +140,7 @@ typedef struct {
     const uint16_t *avatar_pixels;
     bool avatar_present;
     uint32_t avatar_revision;
+    uint8_t net_state;
 } badge_view_t;
 
 void badge_state_init(badge_state_t *state, uint64_t now_ms);
@@ -152,3 +157,4 @@ const char *badge_overall_label(uint8_t overall);
 const char *badge_session_state_label(uint8_t state);
 const char *badge_prompt_kind_label(uint8_t kind);
 const char *badge_link_label(badge_link_t link);
+const char *badge_net_state_label(uint8_t state);

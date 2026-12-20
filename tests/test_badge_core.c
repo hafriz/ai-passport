@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "badge_json.h"
+#include "badge_opencode.h"
 #include "badge_png.h"
 #include "badge_protocol.h"
 #include "badge_sprite.h"
@@ -609,6 +611,42 @@ static void test_png_avatar_decode(void)
     assert(!badge_png_decode_avatar(png, length, avatar));
     assert(!badge_png_decode_avatar(NULL, 0U, avatar));
     assert(!badge_png_decode_avatar(png, length, NULL));
+
+    /* Streaming decode across arbitrary chunk boundaries matches one shot. */
+    length = test_build_avatar_png(png, sizeof(png), false);
+    {
+        static const size_t chunk_sizes[] = {1, 7, 33, 220, 333, 1000};
+        badge_png_stream_t stream;
+        static uint16_t streamed[BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE];
+        size_t pos = 0U;
+        size_t chunk_index = 0U;
+
+        memset(streamed, 0, sizeof(streamed));
+        badge_png_stream_init(&stream, streamed);
+        while (pos < length) {
+            size_t chunk = chunk_sizes[chunk_index % (sizeof(chunk_sizes) / sizeof(chunk_sizes[0]))];
+            if (chunk > length - pos) {
+                chunk = length - pos;
+            }
+            assert(badge_png_stream_feed(&stream, png + pos, chunk));
+            pos += chunk;
+            ++chunk_index;
+        }
+        assert(badge_png_stream_finish(&stream));
+        assert(memcmp(streamed, avatar, sizeof(streamed)) == 0);
+        assert(!badge_png_stream_feed(&stream, png, 1U));
+    }
+    {
+        badge_png_stream_t stream;
+        static uint16_t truncated[BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE];
+
+        badge_png_stream_init(&stream, truncated);
+        assert(badge_png_stream_feed(&stream, png, length - 3U));
+        assert(!badge_png_stream_finish(&stream));
+        badge_png_stream_init(&stream, truncated);
+        assert(badge_png_stream_feed(&stream, png, length / 2U));
+        assert(!badge_png_stream_finish(&stream));
+    }
 }
 
 typedef struct {
@@ -771,17 +809,39 @@ static void test_workcard_config_parse(void)
     }
 }
 
+typedef struct {
+    uint8_t buffer[256];
+    size_t length;
+    bool fail;
+} tc_stream_sink_t;
+
+static bool tc_test_stream_data(void *context, const uint8_t *data, size_t length)
+{
+    tc_stream_sink_t *sink = context;
+
+    if (sink->fail) {
+        return false;
+    }
+    if (length > sizeof(sink->buffer) - sink->length) {
+        return false;
+    }
+    memcpy(sink->buffer + sink->length, data, length);
+    sink->length += length;
+    return true;
+}
+
 static void test_workcard_image_stream(void)
 {
     badge_tc_image_stream_t stream;
-    uint8_t buffer[256];
+    tc_stream_sink_t sink;
     uint8_t begin[5] = {0x00, 10, 0, 0, 0};
     uint8_t data_a[7] = {0x01, 'h', 'e', 'l', 'l', 'o', '!'};
     uint8_t data_b[5] = {0x01, '1', '2', '3', '4'};
     uint8_t end[1] = {0x02};
     uint8_t status = 0U;
 
-    badge_tc_image_stream_init(&stream, buffer, sizeof(buffer));
+    memset(&sink, 0, sizeof(sink));
+    badge_tc_image_stream_init(&stream, tc_test_stream_data, &sink);
     assert(badge_tc_image_stream_feed(&stream, begin, sizeof(begin), &status) ==
            BADGE_TC_STREAM_MORE);
     assert(status == BADGE_TC_STATUS_ACK);
@@ -792,19 +852,22 @@ static void test_workcard_image_stream(void)
     assert(badge_tc_image_stream_feed(&stream, end, sizeof(end), &status) ==
            BADGE_TC_STREAM_DONE);
     assert(stream.length == 10U);
-    assert(memcmp(buffer, "hello!1234", 10U) == 0);
+    assert(sink.length == 10U);
+    assert(memcmp(sink.buffer, "hello!1234", 10U) == 0);
 
     /* Out-of-order and oversized operations fail and reset. */
     assert(badge_tc_image_stream_feed(&stream, data_a, sizeof(data_a), &status) ==
            BADGE_TC_STREAM_ERROR);
     assert(status == BADGE_TC_STATUS_SEQUENCE);
-    begin[1] = 0x2cU;
-    begin[2] = 0x01U; /* 300 bytes > capacity */
+    begin[1] = 0x01U;
+    begin[2] = 0xc0U;
+    begin[3] = 0x00U; /* 49153 bytes > 48 KiB limit */
     assert(badge_tc_image_stream_feed(&stream, begin, sizeof(begin), &status) ==
            BADGE_TC_STREAM_ERROR);
     assert(status == BADGE_TC_STATUS_TOO_LONG);
     begin[1] = 10U;
     begin[2] = 0x00U;
+    begin[3] = 0x00U;
     assert(badge_tc_image_stream_feed(&stream, begin, sizeof(begin), &status) ==
            BADGE_TC_STREAM_MORE);
     assert(badge_tc_image_stream_feed(&stream, end, sizeof(end), &status) ==
@@ -823,6 +886,16 @@ static void test_workcard_image_stream(void)
                BADGE_TC_STREAM_ERROR);
         assert(status == BADGE_TC_STATUS_TOO_LONG);
     }
+    /* Decoder callback failures abort the stream with DECODE. */
+    sink.fail = true;
+    sink.length = 0U;
+    begin[1] = 10U;
+    begin[2] = 0x00U;
+    assert(badge_tc_image_stream_feed(&stream, begin, sizeof(begin), &status) ==
+           BADGE_TC_STREAM_MORE);
+    assert(badge_tc_image_stream_feed(&stream, data_a, sizeof(data_a), &status) ==
+           BADGE_TC_STREAM_ERROR);
+    assert(status == BADGE_TC_STATUS_DECODE);
 }
 
 static void test_workcard_identity(void)
@@ -845,6 +918,231 @@ static void test_workcard_identity(void)
     assert(badge_tc_build_identity("A1B2C3D4E5F6", "OpenCode", true, identity, 71U) == 0U);
 }
 
+static void test_state_net_gating(void)
+{
+    badge_state_t state;
+    badge_event_t event;
+    badge_action_t action;
+    badge_view_t view;
+    badge_battery_input_t battery = { .available = false, .percent = 0U };
+
+    badge_state_init(&state, 1000U);
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_SNAPSHOT_LOCAL;
+    event.data.snapshot.seq = 3U;
+    event.data.snapshot.overall = BADGE_OVERALL_WORKING;
+    badge_state_apply(&state, &event, 1000U, &action);
+    assert(!action.send_ack);
+    badge_state_view(&state, 1000U, &battery, &view);
+    assert(view.net_state == BADGE_NET_DISABLED);
+    assert(view.stale == false);
+    assert(view.overall == BADGE_OVERALL_OFFLINE);
+
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_NET_STATE;
+    event.data.net_state = BADGE_NET_CONNECTED;
+    badge_state_apply(&state, &event, 1100U, &action);
+    badge_state_view(&state, 1100U, &battery, &view);
+    assert(view.net_state == BADGE_NET_CONNECTED);
+    assert(view.overall == BADGE_OVERALL_WORKING);
+
+    badge_state_view(&state, 1000U + BADGE_STALE_MS + 1U, &battery, &view);
+    assert(view.stale);
+    assert(view.overall == BADGE_OVERALL_OFFLINE);
+
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_NET_STATE;
+    event.data.net_state = BADGE_NET_ERROR;
+    badge_state_apply(&state, &event, 1200U, &action);
+    badge_state_view(&state, 1200U, &battery, &view);
+    assert(view.overall == BADGE_OVERALL_OFFLINE);
+    assert(strcmp(badge_net_state_label(BADGE_NET_CONNECTED), "CONNECTED") == 0);
+    assert(strcmp(badge_net_state_label(99U), "NOT SET") == 0);
+    assert(strcmp(badge_net_state_label(BADGE_NET_ERROR), "ERROR") == 0);
+}
+
+static void test_protocol_config_and_json(void)
+{
+    badge_netcfg_t cfg;
+    char ack[160];
+    static const char line[] =
+        "{\"type\":\"config\",\"v\":1,\"wifi_ssid\":\"Home \\\"5G\\\"\","
+        "\"wifi_password\":\"p@ss\\\\word\","
+        "\"opencode_url\":\"http://192.168.1.20:4096\","
+        "\"opencode_password\":\"secret\",\"interval\":5}";
+    static const char unicode_line[] =
+        "{\"type\":\"config\",\"v\":1,\"wifi_ssid\":\"Caf\\u00e9\","
+        "\"clear_opencode\":true,\"extra\":{\"a\":[1,true,null]}}";
+    badge_json_t *json;
+
+    assert(badge_protocol_parse_config(line, strlen(line), &cfg));
+    assert(cfg.has_wifi_ssid && strcmp(cfg.wifi_ssid, "Home \"5G\"") == 0);
+    assert(cfg.has_wifi_password && strcmp(cfg.wifi_password, "p@ss\\word") == 0);
+    assert(cfg.has_opencode_url &&
+           strcmp(cfg.opencode_url, "http://192.168.1.20:4096") == 0);
+    assert(cfg.has_opencode_password && strcmp(cfg.opencode_password, "secret") == 0);
+    assert(cfg.has_interval && cfg.interval_s == 5U);
+    assert(!cfg.clear_wifi && !cfg.clear_opencode);
+
+    assert(badge_protocol_parse_config(unicode_line, strlen(unicode_line), &cfg));
+    assert(strcmp(cfg.wifi_ssid, "Caf\xc3\xa9") == 0);
+    assert(cfg.clear_opencode);
+
+    assert(!badge_protocol_parse_config("{\"type\":\"config\",\"v\":2}",
+                                        strlen("{\"type\":\"config\",\"v\":2}"), &cfg));
+    assert(!badge_protocol_parse_config("{\"type\":\"snapshot\",\"v\":1}",
+                                        strlen("{\"type\":\"snapshot\",\"v\":1}"), &cfg));
+    assert(!badge_protocol_parse_config("{\"type\":\"config\",\"v\":1,\"interval\":0}",
+                                        strlen("{\"type\":\"config\",\"v\":1,\"interval\":0}"),
+                                        &cfg));
+    assert(!badge_protocol_parse_config("{\"type\":\"config\",\"v\":1,\"wifi_ssid\":\"x\",}",
+                                        strlen("{\"type\":\"config\",\"v\":1,\"wifi_ssid\":\"x\",}"),
+                                        &cfg));
+    {
+        char long_line[128];
+        char ssid[34];
+        memset(ssid, 'a', 33U);
+        ssid[33] = '\0';
+        (void)snprintf(long_line, sizeof(long_line),
+                       "{\"type\":\"config\",\"v\":1,\"wifi_ssid\":\"%s\"}", ssid);
+        assert(!badge_protocol_parse_config(long_line, strlen(long_line), &cfg));
+    }
+    assert(badge_protocol_format_config_ack(ack, sizeof(ack), true, NULL) == strlen(ack));
+    assert(strcmp(ack, "{\"type\":\"config_ack\",\"v\":1,\"ok\":true}\n") == 0);
+    assert(badge_protocol_format_config_ack(ack, sizeof(ack), false, "invalid config") ==
+           strlen(ack));
+    assert(strstr(ack, "\"ok\":false") != NULL);
+    assert(strstr(ack, "\"error\":\"invalid config\"") != NULL);
+
+    json = badge_json_parse("{\"a\":[1,-2.5,true,false,null,\"x\\u00e9\"],\"b\":{\"c\":3}}",
+                            strlen("{\"a\":[1,-2.5,true,false,null,\"x\\u00e9\"],\"b\":{\"c\":3}}"));
+    assert(json != NULL);
+    assert(badge_json_object_get(json, "b") != NULL);
+    assert(strcmp(badge_json_string(badge_json_array_first(
+                      badge_json_object_get(json, "a"))->next->next->next->next->next),
+                  "x\xc3\xa9") == 0);
+    badge_json_free(json);
+    assert(badge_json_parse("{\"a\":}", strlen("{\"a\":}")) == NULL);
+    assert(badge_json_parse("[1,2] trailing", strlen("[1,2] trailing")) == NULL);
+}
+
+static void test_opencode_snapshot(void)
+{
+    static const char sessions[] =
+        "[{\"id\":\"ses_old\",\"title\":\"Old inactive task\",\"version\":\"1.0.0\","
+        "\"time\":{\"created\":1000,\"updated\":1700000000000},"
+        "\"agent\":\"build\",\"model\":{\"id\":\"fallback-model\"},"
+        "\"tokens\":{\"input\":100,\"output\":20,\"reasoning\":0}},"
+        "{\"id\":\"ses_new\",\"title\":\"Fix the \\u4e2d\\u6587 badge title\","
+        "\"version\":\"1.2.3\","
+        "\"time\":{\"created\":1000,\"updated\":1700000100000}},"
+        "{\"id\":\"ses_busy\",\"title\":\"Build firmware\","
+        "\"time\":{\"created\":1000,\"updated\":1700000050000}}]";
+    static const char statuses[] =
+        "{\"ses_busy\":{\"type\":\"busy\"},\"ses_old\":{\"type\":\"retry\"}}";
+    static const char permissions[] =
+        "[{\"id\":\"per_1\",\"sessionID\":\"ses_busy\",\"permission\":\"bash\","
+        "\"patterns\":[\"rm -rf build\"]},"
+        "{\"id\":\"per_2\",\"sessionID\":\"ses_old\",\"permission\":\"edit\",\"patterns\":[]}]";
+    static const char questions[] =
+        "[{\"id\":\"que_1\",\"sessionID\":\"ses_new\","
+        "\"questions\":[{\"question\":\"Which target?\",\"header\":\"Target\"}]}]";
+    static const char messages_new[] =
+        "{\"data\":[{\"info\":{\"role\":\"user\",\"time\":{\"created\":1}},\"parts\":[]},"
+        "{\"info\":{\"role\":\"assistant\",\"agent\":\"plan\","
+        "\"model\":{\"id\":\"claude-sonnet-4\"},\"time\":{\"created\":10},"
+        "\"tokens\":{\"input\":1000,\"output\":500,\"reasoning\":50}},"
+        "\"parts\":[{\"type\":\"text\",\"text\":\"working\"},{\"type\":\"tool\",\"name\":\"bash\"}]},"
+        "{\"info\":{\"role\":\"assistant\",\"agent\":\"build\","
+        "\"model\":{\"id\":\"gpt-5.2\"},\"time\":{\"created\":20},"
+        "\"tokens\":{\"input\":2000,\"output\":250,\"reasoning\":0}},"
+        "\"parts\":[{\"type\":\"tool\",\"name\":\"read_file\"}]}]}";
+    static const char messages_busy[] =
+        "[{\"info\":{\"role\":\"assistant\",\"agent\":\"build\",\"modelID\":\"gpt-5.2-mini\","
+        "\"time\":{\"created\":5},\"tokens\":{\"input\":10,\"output\":5}},"
+        "\"parts\":[{\"type\":\"tool\",\"name\":\"edit\"}]}]";
+    char ids[BADGE_OC_DETAIL_MAX][BADGE_ID_MAX];
+    size_t id_count = 0U;
+    badge_oc_detail_t details[BADGE_OC_DETAIL_MAX];
+    size_t detail_count = 0U;
+    badge_snapshot_t snapshot;
+    char auth[128];
+    uint32_t unix_time = 0U;
+    char sanitized[32];
+
+    assert(badge_opencode_basic_auth("s3cret", auth, sizeof(auth)));
+    assert(strcmp(auth, "Basic b3BlbmNvZGU6czNjcmV0") == 0);
+    assert(!badge_opencode_basic_auth("s3cret", auth, 8U));
+    assert(badge_opencode_parse_http_date("Sun, 20 Dec 2026 02:05:36 GMT", &unix_time));
+    assert(unix_time == 1797732336U);
+    assert(!badge_opencode_parse_http_date("not a date", &unix_time));
+    badge_opencode_sanitize("  a\nb\tc\x01" "d\xc3\xa9  ", sanitized, sizeof(sanitized));
+    assert(strcmp(sanitized, "a b c?d?") == 0);
+
+    assert(badge_opencode_select_sessions(sessions, strlen(sessions), ids, &id_count));
+    assert(id_count == 3U);
+    assert(strcmp(ids[0], "ses_new") == 0);
+    assert(strcmp(ids[1], "ses_busy") == 0);
+    assert(strcmp(ids[2], "ses_old") == 0);
+
+    memset(details, 0, sizeof(details));
+    assert(badge_opencode_extract_detail(messages_new, strlen(messages_new), &details[0]));
+    strcpy(details[0].session_id, "ses_new");
+    assert(strcmp(details[0].agent, "build") == 0);
+    assert(strcmp(details[0].model, "gpt-5.2") == 0);
+    assert(strcmp(details[0].tool, "read_file") == 0);
+    assert(details[0].tokens == 2250U);
+    assert(badge_opencode_extract_detail(messages_busy, strlen(messages_busy), &details[1]));
+    strcpy(details[1].session_id, "ses_busy");
+    assert(strcmp(details[1].agent, "build") == 0);
+    assert(strcmp(details[1].model, "gpt-5.2-mini") == 0);
+    assert(strcmp(details[1].tool, "edit") == 0);
+    assert(details[1].tokens == 15U);
+    detail_count = 2U;
+
+    assert(badge_opencode_build_snapshot(
+        sessions, strlen(sessions), statuses, strlen(statuses), permissions,
+        strlen(permissions), questions, strlen(questions), details, detail_count, 42U,
+        1700000200U, "desk-01", &snapshot));
+    assert(snapshot.seq == 42U);
+    assert(strcmp(snapshot.host, "desk-01") == 0);
+    assert(strcmp(snapshot.oc_version, "1.2.3") == 0);
+    assert(snapshot.host_time == 1700000200U);
+    assert(snapshot.overall == BADGE_OVERALL_WAITING);
+    assert(snapshot.busy_count == 2U);
+    assert(snapshot.idle_count == 1U);
+    assert(snapshot.total_sessions == 3U);
+    assert(snapshot.total_tokens == 2385U);
+    assert(snapshot.session_count == 3U);
+    assert(strcmp(snapshot.sessions[0].id, "ses_new") == 0);
+    assert(strcmp(snapshot.sessions[0].title, "Fix the ?? badge title") == 0);
+    assert(snapshot.sessions[0].state == BADGE_SESSION_IDLE);
+    assert(snapshot.sessions[0].age_s == 100U);
+    assert(strcmp(snapshot.sessions[1].id, "ses_busy") == 0);
+    assert(snapshot.sessions[1].state == BADGE_SESSION_BUSY);
+    assert(strcmp(snapshot.sessions[1].tool, "edit") == 0);
+    assert(strcmp(snapshot.sessions[2].id, "ses_old") == 0);
+    assert(snapshot.sessions[2].state == BADGE_SESSION_RETRY);
+    assert(strcmp(snapshot.sessions[2].agent, "build") == 0);
+    assert(strcmp(snapshot.sessions[2].model, "fallback-model") == 0);
+    assert(snapshot.sessions[2].tokens == 120U);
+    assert(snapshot.prompt_count == 3U);
+    assert(strcmp(snapshot.prompts[0].id, "per_1") == 0);
+    assert(strcmp(snapshot.prompts[0].title, "bash rm -rf build") == 0);
+    assert(snapshot.prompts[0].kind == BADGE_PROMPT_PERMISSION);
+    assert(strcmp(snapshot.prompts[1].title, "edit") == 0);
+    assert(strcmp(snapshot.prompts[2].id, "que_1") == 0);
+    assert(strcmp(snapshot.prompts[2].title, "Which target?") == 0);
+    assert(snapshot.prompts[2].kind == BADGE_PROMPT_QUESTION);
+
+    assert(badge_opencode_build_snapshot(
+        "[]", 2U, NULL, 0U, NULL, 0U, NULL, 0U, NULL, 0U, 1U, 100U, "h", &snapshot));
+    assert(snapshot.overall == BADGE_OVERALL_IDLE);
+    assert(snapshot.session_count == 0U);
+    assert(!badge_opencode_build_snapshot("{}", 2U, NULL, 0U, NULL, 0U, NULL, 0U, NULL, 0U,
+                                          1U, 100U, "h", &snapshot));
+}
+
 int main(void)
 {
     test_protocol_parse_snapshot();
@@ -856,12 +1154,15 @@ int main(void)
     test_state_navigation_and_power();
     test_state_format_helpers();
     test_state_profile_update();
+    test_state_net_gating();
     test_sprite_surface_and_moods();
     test_png_avatar_decode();
     test_workcard_frame_parser();
     test_workcard_config_parse();
     test_workcard_image_stream();
     test_workcard_identity();
+    test_protocol_config_and_json();
+    test_opencode_snapshot();
     (void)puts("badge core host tests: PASS");
     return 0;
 }

@@ -22,6 +22,7 @@ uint32_t badge_profile_avatar_revision(void);
  * or BADGE_TC_STATUS_STORAGE; RAM is only updated after NVS commit succeeds. */
 uint8_t badge_profile_apply_config(const badge_tc_config_t *config);
 
-/* Decodes a 96x156 RGB PNG avatar, stores it and updates the RAM bitmap.
- * Returns BADGE_TC_STATUS_DONE, _DECODE or _STORAGE. */
-uint8_t badge_profile_apply_png(const uint8_t *png, size_t length);
+/* Stores an already decoded RGB565 avatar bitmap (BADGE_AVATAR_SIZE squared
+ * pixels) and updates the RAM bitmap. Returns BADGE_TC_STATUS_DONE or
+ * BADGE_TC_STATUS_STORAGE. */
+uint8_t badge_profile_apply_avatar(const uint16_t *pixels);

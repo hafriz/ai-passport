@@ -205,6 +205,195 @@ static bool parse_string(parser_t *parser, char *dst, size_t capacity)
     return false;
 }
 
+static bool raw_emit(char *dst, size_t capacity, size_t *length, const char *bytes, size_t count)
+{
+    if (dst == NULL || capacity == 0U) {
+        return false;
+    }
+    if (*length + count >= capacity) {
+        return false;
+    }
+    memcpy(dst + *length, bytes, count);
+    *length += count;
+    dst[*length] = '\0';
+    return true;
+}
+
+static size_t json_utf8_bytes(uint32_t codepoint, char *out)
+{
+    if (codepoint <= 0x7fU) {
+        out[0] = (char)codepoint;
+        return 1U;
+    }
+    if (codepoint <= 0x7ffU) {
+        out[0] = (char)(0xc0U | (codepoint >> 6));
+        out[1] = (char)(0x80U | (codepoint & 0x3fU));
+        return 2U;
+    }
+    if (codepoint <= 0xffffU) {
+        out[0] = (char)(0xe0U | (codepoint >> 12));
+        out[1] = (char)(0x80U | ((codepoint >> 6) & 0x3fU));
+        out[2] = (char)(0x80U | (codepoint & 0x3fU));
+        return 3U;
+    }
+    out[0] = (char)(0xf0U | (codepoint >> 18));
+    out[1] = (char)(0x80U | ((codepoint >> 12) & 0x3fU));
+    out[2] = (char)(0x80U | ((codepoint >> 6) & 0x3fU));
+    out[3] = (char)(0x80U | (codepoint & 0x3fU));
+    return 4U;
+}
+
+/* Preserves the decoded UTF-8 string (credentials must not be sanitized). */
+static bool parse_raw_string(parser_t *parser, char *dst, size_t capacity)
+{
+    size_t length = 0U;
+    char utf8[4];
+
+    if (!consume_char(parser, '\"')) {
+        return false;
+    }
+    if (dst == NULL || capacity == 0U) {
+        return false;
+    }
+    dst[0] = '\0';
+    while (parser->pos < parser->length) {
+        unsigned char c = (unsigned char)parser->data[parser->pos++];
+
+        if (c == '\"') {
+            return true;
+        }
+        if (c < 0x20U) {
+            return false;
+        }
+        if (c == '\\') {
+            uint32_t codepoint;
+            char escape;
+
+            if (parser->pos >= parser->length) {
+                return false;
+            }
+            escape = parser->data[parser->pos++];
+            switch (escape) {
+            case '\"':
+            case '\\':
+            case '/':
+                codepoint = (unsigned char)escape;
+                break;
+            case 'b':
+                codepoint = 0x08U;
+                break;
+            case 'f':
+                codepoint = 0x0cU;
+                break;
+            case 'n':
+                codepoint = '\n';
+                break;
+            case 'r':
+                codepoint = '\r';
+                break;
+            case 't':
+                codepoint = '\t';
+                break;
+            case 'u': {
+                uint16_t first;
+
+                if (!parse_hex4(parser, &first)) {
+                    return false;
+                }
+                if (first >= 0xd800U && first <= 0xdbffU) {
+                    uint16_t second;
+
+                    if (parser->length - parser->pos < 6U ||
+                        parser->data[parser->pos] != '\\' ||
+                        parser->data[parser->pos + 1U] != 'u') {
+                        return false;
+                    }
+                    parser->pos += 2U;
+                    if (!parse_hex4(parser, &second) || second < 0xdc00U ||
+                        second > 0xdfffU) {
+                        return false;
+                    }
+                    codepoint = 0x10000U + (((uint32_t)first - 0xd800U) << 10) +
+                                ((uint32_t)second - 0xdc00U);
+                } else if (first >= 0xdc00U && first <= 0xdfffU) {
+                    return false;
+                } else {
+                    codepoint = first;
+                }
+                break;
+            }
+            default:
+                return false;
+            }
+            if (codepoint == 0U) {
+                return false;
+            }
+            {
+                size_t count = json_utf8_bytes(codepoint, utf8);
+                if (!raw_emit(dst, capacity, &length, utf8, count)) {
+                    return false;
+                }
+            }
+            continue;
+        }
+        if (c < 0x80U) {
+            char byte = (char)c;
+            if (!raw_emit(dst, capacity, &length, &byte, 1U)) {
+                return false;
+            }
+            continue;
+        }
+        {
+            size_t extra;
+            size_t i;
+            size_t start;
+
+            if (c >= 0xc2U && c <= 0xdfU) {
+                extra = 1U;
+            } else if (c >= 0xe0U && c <= 0xefU) {
+                extra = 2U;
+            } else if (c >= 0xf0U && c <= 0xf4U) {
+                extra = 3U;
+            } else {
+                return false;
+            }
+            if (parser->length - parser->pos < extra) {
+                return false;
+            }
+            for (i = 0; i < extra; ++i) {
+                unsigned char cont = (unsigned char)parser->data[parser->pos + i];
+                if (cont < 0x80U || cont > 0xbfU) {
+                    return false;
+                }
+            }
+            start = parser->pos - 1U;
+            parser->pos += extra;
+            if (!raw_emit(dst, capacity, &length, parser->data + start, extra + 1U)) {
+                return false;
+            }
+        }
+    }
+    return false;
+}
+
+static bool parse_bool_field(parser_t *parser, bool *out)
+{
+    skip_ws(parser);
+    if (parser->length - parser->pos >= 4U &&
+        memcmp(parser->data + parser->pos, "true", 4U) == 0) {
+        parser->pos += 4U;
+        *out = true;
+        return true;
+    }
+    if (parser->length - parser->pos >= 5U &&
+        memcmp(parser->data + parser->pos, "false", 5U) == 0) {
+        parser->pos += 5U;
+        *out = false;
+        return true;
+    }
+    return false;
+}
+
 static bool parse_number(parser_t *parser, uint32_t *out)
 {
     uint64_t value = 0;
@@ -753,6 +942,115 @@ fail:
     return false;
 }
 
+bool badge_protocol_parse_config(const char *line, size_t length, badge_netcfg_t *out)
+{
+    parser_t parser;
+    char key[32];
+    char type[16];
+    char c;
+    bool has_type = false;
+    bool has_version = false;
+    uint32_t version = 0U;
+
+    if (line == NULL || length == 0U || out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    parser.data = line;
+    parser.length = length;
+    parser.pos = 0U;
+    parser.depth = 0U;
+
+    if (!consume_char(&parser, '{')) {
+        return false;
+    }
+    if (!peek_char(&parser, &c)) {
+        return false;
+    }
+    if (c == '}') {
+        return false;
+    }
+    for (;;) {
+        if (!parse_string(&parser, key, sizeof(key)) || !consume_char(&parser, ':') ||
+            !peek_char(&parser, &c)) {
+            goto fail;
+        }
+        if (strcmp(key, "type") == 0) {
+            if (!parse_string(&parser, type, sizeof(type)) ||
+                strcmp(type, "config") != 0) {
+                goto fail;
+            }
+            has_type = true;
+        } else if (strcmp(key, "v") == 0) {
+            if (!parse_uint_field(&parser, &version)) {
+                goto fail;
+            }
+            has_version = true;
+        } else if (strcmp(key, "wifi_ssid") == 0) {
+            if (!parse_raw_string(&parser, out->wifi_ssid, sizeof(out->wifi_ssid))) {
+                goto fail;
+            }
+            out->has_wifi_ssid = true;
+        } else if (strcmp(key, "wifi_password") == 0) {
+            if (!parse_raw_string(&parser, out->wifi_password, sizeof(out->wifi_password))) {
+                goto fail;
+            }
+            out->has_wifi_password = true;
+        } else if (strcmp(key, "opencode_url") == 0) {
+            if (!parse_raw_string(&parser, out->opencode_url, sizeof(out->opencode_url))) {
+                goto fail;
+            }
+            out->has_opencode_url = true;
+        } else if (strcmp(key, "opencode_password") == 0) {
+            if (!parse_raw_string(&parser, out->opencode_password,
+                                  sizeof(out->opencode_password))) {
+                goto fail;
+            }
+            out->has_opencode_password = true;
+        } else if (strcmp(key, "interval") == 0) {
+            uint32_t interval = 0U;
+
+            if (!parse_uint_field(&parser, &interval) ||
+                interval < BADGE_NET_INTERVAL_MIN || interval > BADGE_NET_INTERVAL_MAX) {
+                goto fail;
+            }
+            out->interval_s = (uint16_t)interval;
+            out->has_interval = true;
+        } else if (strcmp(key, "clear_wifi") == 0) {
+            if (!parse_bool_field(&parser, &out->clear_wifi)) {
+                goto fail;
+            }
+        } else if (strcmp(key, "clear_opencode") == 0) {
+            if (!parse_bool_field(&parser, &out->clear_opencode)) {
+                goto fail;
+            }
+        } else if (!skip_value(&parser, 1U)) {
+            goto fail;
+        }
+        if (!peek_char(&parser, &c)) {
+            goto fail;
+        }
+        if (c == ',') {
+            ++parser.pos;
+            continue;
+        }
+        if (c == '}') {
+            ++parser.pos;
+            break;
+        }
+        goto fail;
+    }
+    skip_ws(&parser);
+    if (parser.pos != parser.length) {
+        goto fail;
+    }
+    return has_type && has_version && version == BADGE_PROTO_VERSION;
+
+fail:
+    memset(out, 0, sizeof(*out));
+    return false;
+}
+
 static size_t append_text(char *buffer, size_t capacity, size_t pos, const char *text)
 {
     size_t length = strlen(text);
@@ -850,4 +1148,38 @@ size_t badge_protocol_format_refresh(char *buffer, size_t capacity)
     }
     memcpy(buffer, line, sizeof(line));
     return sizeof(line) - 1U;
+}
+
+size_t badge_protocol_format_config_ack(char *buffer, size_t capacity, bool ok,
+                                        const char *error)
+{
+    size_t pos;
+
+    if (buffer == NULL || capacity == 0U) {
+        return 0U;
+    }
+    pos = append_text(buffer, capacity, 0U, "{\"type\":\"config_ack\",\"v\":1,\"ok\":");
+    if (pos == 0U) {
+        return 0U;
+    }
+    pos = append_text(buffer, capacity, pos, ok ? "true" : "false");
+    if (pos == 0U) {
+        return 0U;
+    }
+    if (!ok && error != NULL && error[0] != '\0') {
+        pos = append_text(buffer, capacity, pos, ",\"error\":\"");
+        if (pos == 0U) {
+            return 0U;
+        }
+        pos = append_escaped(buffer, capacity, pos, error);
+        if (pos == 0U) {
+            return 0U;
+        }
+        pos = append_text(buffer, capacity, pos, "\"");
+        if (pos == 0U) {
+            return 0U;
+        }
+    }
+    pos = append_text(buffer, capacity, pos, "}\n");
+    return pos == 0U ? 0U : pos;
 }

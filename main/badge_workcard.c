@@ -598,12 +598,13 @@ bool badge_tc_frame_parser_feed(badge_tc_frame_parser_t *parser, const uint8_t *
 /* Image stream                                                        */
 /* ------------------------------------------------------------------ */
 
-void badge_tc_image_stream_init(badge_tc_image_stream_t *stream, uint8_t *buffer, size_t capacity)
+void badge_tc_image_stream_init(badge_tc_image_stream_t *stream,
+                                badge_tc_stream_data_fn_t data_cb, void *data_context)
 {
     if (stream != NULL) {
         memset(stream, 0, sizeof(*stream));
-        stream->buffer = buffer;
-        stream->capacity = buffer != NULL ? capacity : 0U;
+        stream->data_cb = data_cb;
+        stream->data_context = data_context;
     }
 }
 
@@ -656,7 +657,7 @@ badge_tc_stream_result_t badge_tc_image_stream_feed(badge_tc_image_stream_t *str
         if (expected == 0U) {
             return tc_stream_error(stream, status, BADGE_TC_STATUS_IMAGE_INCOMPLETE);
         }
-        if ((size_t)expected > stream->capacity || stream->buffer == NULL) {
+        if ((size_t)expected > BADGE_TC_IMAGE_MAX) {
             return tc_stream_error(stream, status, BADGE_TC_STATUS_TOO_LONG);
         }
         stream->expected = (size_t)expected;
@@ -680,7 +681,10 @@ badge_tc_stream_result_t badge_tc_image_stream_feed(badge_tc_image_stream_t *str
         if (chunk > BADGE_TC_STREAM_CHUNK || chunk > stream->expected - stream->length) {
             return tc_stream_error(stream, status, BADGE_TC_STATUS_TOO_LONG);
         }
-        memcpy(stream->buffer + stream->length, payload + 1U, chunk);
+        if (stream->data_cb != NULL &&
+            !stream->data_cb(stream->data_context, payload + 1U, chunk)) {
+            return tc_stream_error(stream, status, BADGE_TC_STATUS_DECODE);
+        }
         stream->length += chunk;
         if (status != NULL) {
             *status = BADGE_TC_STATUS_ACK;

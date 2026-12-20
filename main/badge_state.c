@@ -42,6 +42,7 @@ void badge_state_init(badge_state_t *state, uint64_t now_ms)
     state->screen = BADGE_SCREEN_COMPANION;
     state->power = BADGE_POWER_ON;
     state->last_activity_ms = now_ms;
+    state->net_state = BADGE_NET_DISABLED;
     (void)snprintf(state->profile.name, sizeof(state->profile.name), "Your Name");
     (void)snprintf(state->profile.title, sizeof(state->profile.title), "Designation");
     (void)snprintf(state->profile.email, sizeof(state->profile.email), "you@example.com");
@@ -119,11 +120,12 @@ void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_
         break;
 
     case BADGE_EVENT_SNAPSHOT:
+    case BADGE_EVENT_SNAPSHOT_LOCAL:
         state->snapshot = event->data.snapshot;
         state->has_snapshot = true;
         state->snapshot_ms = now_ms;
         state->snapshot_seq = event->data.snapshot.seq;
-        if (action != NULL) {
+        if (event->type == BADGE_EVENT_SNAPSHOT && action != NULL) {
             action->send_ack = true;
             action->ack_seq = event->data.snapshot.seq;
         }
@@ -172,6 +174,12 @@ void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_
         wake_screen(state, now_ms, action);
         break;
 
+    case BADGE_EVENT_NET_STATE:
+        state->net_state = event->data.net_state <= (uint8_t)BADGE_NET_ERROR
+                               ? event->data.net_state
+                               : (uint8_t)BADGE_NET_DISABLED;
+        break;
+
     default:
         break;
     }
@@ -215,6 +223,7 @@ void badge_state_view(const badge_state_t *state, uint64_t now_ms,
     view->ble_ready = state->ble_ready;
     view->ble_connected = state->ble_connected;
     view->ble_secure = state->ble_secure;
+    view->net_state = state->net_state;
     view->profile = state->profile;
     view->profile.name[sizeof(view->profile.name) - 1U] = '\0';
     view->profile.title[sizeof(view->profile.title) - 1U] = '\0';
@@ -243,7 +252,9 @@ void badge_state_view(const badge_state_t *state, uint64_t now_ms,
     snap_elapsed_ms = elapsed_since(now_ms, state->snapshot_ms);
     view->snapshot_age_s = (uint32_t)(snap_elapsed_ms / 1000ULL);
     view->stale = !state->has_snapshot || snap_elapsed_ms > BADGE_STALE_MS;
-    view->overall = view->stale || view->link != BADGE_LINK_SECURE
+    view->overall = view->stale ||
+                            (view->link != BADGE_LINK_SECURE &&
+                             view->net_state != BADGE_NET_CONNECTED)
                         ? (uint8_t)BADGE_OVERALL_OFFLINE
                         : badge_overall_from_u8(state->snapshot.overall);
     if (view->overall > (uint8_t)BADGE_OVERALL_WAITING) {
@@ -357,5 +368,19 @@ const char *badge_link_label(badge_link_t link)
         return "ADVERTISING";
     default:
         return "BLUETOOTH OFF";
+    }
+}
+
+const char *badge_net_state_label(uint8_t state)
+{
+    switch (state) {
+    case BADGE_NET_CONNECTED:
+        return "CONNECTED";
+    case BADGE_NET_CONNECTING:
+        return "CONNECTING";
+    case BADGE_NET_ERROR:
+        return "ERROR";
+    default:
+        return "NOT SET";
     }
 }

@@ -16,6 +16,12 @@
 bool badge_protocol_parse_snapshot(const char *line, size_t length,
                                    badge_snapshot_t *out);
 
+/* Parses a {"type":"config","v":1,...} line from the host config script.
+ * Credential strings preserve raw UTF-8 bytes (Wi-Fi SSIDs/passwords); keys
+ * are wifi_ssid, wifi_password, opencode_url, opencode_password, interval,
+ * clear_wifi, clear_opencode. */
+bool badge_protocol_parse_config(const char *line, size_t length, badge_netcfg_t *out);
+
 void badge_snapshot_clear(badge_snapshot_t *snapshot);
 
 /* Format outbound lines (including the trailing '\n'). Return the number of
@@ -24,3 +30,5 @@ size_t badge_protocol_format_hello(char *buffer, size_t capacity,
                                    const char *device_name, const char *fw_version);
 size_t badge_protocol_format_ack(char *buffer, size_t capacity, uint32_t seq);
 size_t badge_protocol_format_refresh(char *buffer, size_t capacity);
+size_t badge_protocol_format_config_ack(char *buffer, size_t capacity, bool ok,
+                                        const char *error);

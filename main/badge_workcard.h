@@ -83,22 +83,26 @@ bool badge_tc_frame_parser_feed(badge_tc_frame_parser_t *parser, const uint8_t *
                                 badge_tc_error_fn_t on_error, void *context);
 
 /* Image stream payloads: BEGIN [0x00][u32 LE length], DATA [0x01][<=220 bytes],
- * END [0x02]. The buffer is supplied by the caller. */
+ * END [0x02]. The caller receives DATA bytes incrementally through a callback
+ * (used to feed the streaming PNG decoder without buffering the whole image). */
 typedef enum {
     BADGE_TC_STREAM_MORE = 0,
     BADGE_TC_STREAM_DONE,
     BADGE_TC_STREAM_ERROR,
 } badge_tc_stream_result_t;
 
+typedef bool (*badge_tc_stream_data_fn_t)(void *context, const uint8_t *data, size_t length);
+
 typedef struct {
-    uint8_t *buffer;
-    size_t capacity;
+    badge_tc_stream_data_fn_t data_cb;
+    void *data_context;
     size_t length;
     size_t expected;
     bool active;
 } badge_tc_image_stream_t;
 
-void badge_tc_image_stream_init(badge_tc_image_stream_t *stream, uint8_t *buffer, size_t capacity);
+void badge_tc_image_stream_init(badge_tc_image_stream_t *stream,
+                                badge_tc_stream_data_fn_t data_cb, void *data_context);
 void badge_tc_image_stream_reset(badge_tc_image_stream_t *stream);
 badge_tc_stream_result_t badge_tc_image_stream_feed(badge_tc_image_stream_t *stream,
                                                     const uint8_t *payload, size_t length,

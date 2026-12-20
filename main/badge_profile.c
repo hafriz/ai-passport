@@ -55,21 +55,6 @@ static bool read_avatar_blob(nvs_handle_t handle, uint16_t *pixels)
     return err == ESP_OK && length == sizeof(s_avatar);
 }
 
-static void restore_avatar_from_nvs(void)
-{
-    nvs_handle_t handle;
-
-    if (nvs_open(PROFILE_NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
-        if (s_avatar_present && read_avatar_blob(handle, s_avatar)) {
-            nvs_close(handle);
-            return;
-        }
-        nvs_close(handle);
-    }
-    memset(s_avatar, 0, sizeof(s_avatar));
-    s_avatar_present = false;
-}
-
 void badge_profile_init(void)
 {
     nvs_handle_t handle;
@@ -163,22 +148,17 @@ uint8_t badge_profile_apply_config(const badge_tc_config_t *config)
     return BADGE_TC_STATUS_DONE;
 }
 
-uint8_t badge_profile_apply_png(const uint8_t *png, size_t length)
+uint8_t badge_profile_apply_avatar(const uint16_t *pixels)
 {
     nvs_handle_t handle;
     esp_err_t err;
 
-    if (png == NULL || length == 0U) {
+    if (pixels == NULL) {
         return BADGE_TC_STATUS_DECODE;
     }
-    if (!badge_png_decode_avatar(png, length, s_avatar)) {
-        restore_avatar_from_nvs();
-        return BADGE_TC_STATUS_DECODE;
-    }
-
     err = nvs_open(PROFILE_NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (err == ESP_OK) {
-        err = nvs_set_blob(handle, PROFILE_KEY_AVATAR, s_avatar, sizeof(s_avatar));
+        err = nvs_set_blob(handle, PROFILE_KEY_AVATAR, pixels, sizeof(s_avatar));
         if (err == ESP_OK) {
             err = nvs_commit(handle);
         }
@@ -186,9 +166,9 @@ uint8_t badge_profile_apply_png(const uint8_t *png, size_t length)
     }
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "avatar save failed: %s", esp_err_to_name(err));
-        restore_avatar_from_nvs();
         return BADGE_TC_STATUS_STORAGE;
     }
+    memcpy(s_avatar, pixels, sizeof(s_avatar));
     s_avatar_present = true;
     ++s_avatar_revision;
     if (s_avatar_revision == 0U) {
