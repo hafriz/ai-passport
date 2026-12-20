@@ -253,9 +253,7 @@ static uint32_t header_dot_color(const badge_view_t *view)
 
 static void build_header(void)
 {
-    (void)add_label(s_screen, 14, 12, 100, "AI PASSPORT", &lv_font_montserrat_14, COL_ACCENT,
-                    LV_TEXT_ALIGN_LEFT);
-    s_link_dot = add_box(s_screen, 116, 18, 6, 6, COL_DIM, 3, COL_DIM, 0);
+    s_link_dot = add_box(s_screen, UI_MARGIN, 18, 6, 6, COL_DIM, 3, COL_DIM, 0);
 
     s_batt_root = add_box(s_screen, 166, 12, 60, 18, COL_BG, 0, COL_BG, 0);
     if (s_batt_root != NULL) {
@@ -290,27 +288,29 @@ static void build_profile_page(void)
 {
     lv_obj_t *page = s_pages[BADGE_SCREEN_PROFILE];
     lv_obj_t *profile_card;
+    const int avatar_x = (UI_W - BADGE_AVATAR_SIZE) / 2;
+    const int avatar_y = 60;
+    const int text_y = avatar_y + BADGE_AVATAR_SIZE + 16;
 
-    /* Digital badge page: only the profile card, avatar, name, designation and
-     * email, editable from the AI Passport app over TRAECARD. */
-    profile_card = add_box(page, UI_MARGIN, 44, UI_CONTENT_W, 232, COL_CARD, 14, COL_LINE, 1);
+    profile_card = add_box(page, UI_MARGIN, 44, UI_CONTENT_W, 236, COL_CARD, 14, COL_LINE, 1);
     if (profile_card != NULL) {
-        s_profile_name = add_label(profile_card, 4, 120, 200, "Your Name",
+        s_profile_name = add_label(profile_card, 8, text_y - 44, UI_CONTENT_W - 16, "Your Name",
                                    &lv_font_montserrat_20, COL_TEXT, LV_TEXT_ALIGN_CENTER);
-        s_profile_title = add_wrap_label_align(profile_card, 4, 146, 200, 32, "Designation",
-                                               &lv_font_montserrat_14, COL_ACCENT,
+        s_profile_title = add_wrap_label_align(profile_card, 8, text_y - 16, UI_CONTENT_W - 16, 30,
+                                               "Designation", &lv_font_montserrat_14, COL_ACCENT,
                                                LV_TEXT_ALIGN_CENTER);
-        s_profile_email = add_label(profile_card, 4, 190, 200, "you@example.com",
-                                    &lv_font_montserrat_14, COL_DIM, LV_TEXT_ALIGN_CENTER);
+        s_profile_email = add_label(profile_card, 8, text_y + 20, UI_CONTENT_W - 16, "you@example.com",
+                                    &lv_font_montserrat_12, COL_DIM, LV_TEXT_ALIGN_CENTER);
     }
-    (void)add_box(page, 71, 55, BADGE_AVATAR_SIZE + 2, BADGE_AVATAR_SIZE + 2, COL_BG, 14,
-                  COL_LINE, 1);
-    s_avatar_placeholder = add_label(page, 72, 56 + (BADGE_AVATAR_SIZE - UI_LINE_H_14) / 2,
+    (void)add_box(page, avatar_x - 3, avatar_y - 3, BADGE_AVATAR_SIZE + 6,
+                  BADGE_AVATAR_SIZE + 6, COL_BG, 16, COL_LINE, 1);
+    s_avatar_placeholder = add_label(page, avatar_x,
+                                     avatar_y + (BADGE_AVATAR_SIZE - UI_LINE_H_14) / 2,
                                      BADGE_AVATAR_SIZE, "PHOTO", &lv_font_montserrat_14, COL_DIM,
                                      LV_TEXT_ALIGN_CENTER);
     s_avatar_image = lv_image_create(page);
     if (s_avatar_image != NULL) {
-        lv_obj_set_pos(s_avatar_image, 72, 56);
+        lv_obj_set_pos(s_avatar_image, avatar_x, avatar_y);
         lv_obj_set_size(s_avatar_image, BADGE_AVATAR_SIZE, BADGE_AVATAR_SIZE);
         memset(&s_avatar_dsc, 0, sizeof(s_avatar_dsc));
         s_avatar_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;

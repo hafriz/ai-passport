@@ -297,28 +297,29 @@ static void test_state_navigation_and_power(void)
     badge_state_view(&state, now + BADGE_REFRESH_TOAST_MS, &battery, &view);
     assert(!view.refresh_active);
 
-    /* Idle dims, then turns the panel off; any key wakes without navigating. */
+    /* Idle dims, but the display never turns off automatically. */
     event.type = BADGE_EVENT_TICK;
     badge_state_apply(&state, &event, now + BADGE_DIM_AFTER_MS, &action);
     assert(action.update_backlight);
     assert(action.backlight == BADGE_BACKLIGHT_DIM);
     assert(state.power == BADGE_POWER_DIM);
 
-    badge_state_apply(&state, &event, now + BADGE_OFF_AFTER_MS, &action);
-    assert(action.update_backlight);
-    assert(action.backlight == BADGE_BACKLIGHT_OFF);
-    assert(state.power == BADGE_POWER_OFF);
+    action.update_backlight = false;
+    badge_state_apply(&state, &event, now + BADGE_DIM_AFTER_MS + 60000U, &action);
+    assert(!action.update_backlight);
+    assert(state.power == BADGE_POWER_DIM);
 
     {
         badge_screen_t before = state.screen;
         event.type = BADGE_EVENT_KEY_DOWN;
-        badge_state_apply(&state, &event, now + BADGE_OFF_AFTER_MS + 10U, &action);
+        badge_state_apply(&state, &event, now + BADGE_DIM_AFTER_MS + 60010U, &action);
         assert(action.update_backlight);
         assert(action.backlight == BADGE_BACKLIGHT_ON);
         assert(state.screen == before);
         assert(state.power == BADGE_POWER_ON);
     }
 
+    /* Manual OK long press still toggles screen off/on when not pairing. */
     event.type = BADGE_EVENT_KEY_OK_LONG;
     badge_state_apply(&state, &event, now + 50000U, &action);
     assert(action.update_backlight);
@@ -331,9 +332,11 @@ static void test_state_navigation_and_power(void)
     assert(action.backlight == BADGE_BACKLIGHT_ON);
     assert(state.power == BADGE_POWER_ON);
 
-    /* A pairing passkey wakes the screen even while off. */
-    event.type = BADGE_EVENT_TICK;
+    /* A pairing passkey wakes the screen even while manually off. */
+    event.type = BADGE_EVENT_KEY_OK_LONG;
     badge_state_apply(&state, &event, now + 200000U, &action);
+    assert(action.update_backlight);
+    assert(action.backlight == BADGE_BACKLIGHT_OFF);
     assert(state.power == BADGE_POWER_OFF);
     event.type = BADGE_EVENT_BLE_PASSKEY;
     event.data.passkey = 99U;
@@ -447,10 +450,10 @@ static void test_state_profile_update(void)
     assert(strcmp(view.profile.title, "Designation") == 0);
     assert(strcmp(view.profile.email, "you@example.com") == 0);
 
-    /* Power off, then a profile sync from the app wakes the panel. */
+    /* Manual off, then a profile sync from the app wakes the panel. */
     memset(&event, 0, sizeof(event));
-    event.type = BADGE_EVENT_TICK;
-    badge_state_apply(&state, &event, 1000U + BADGE_OFF_AFTER_MS, &action);
+    event.type = BADGE_EVENT_KEY_OK_LONG;
+    badge_state_apply(&state, &event, 1000U, &action);
     assert(state.power == BADGE_POWER_OFF);
 
     memset(&event, 0, sizeof(event));

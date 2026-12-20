@@ -12,7 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BADGE_AVATAR_SIZE 96
+#define BADGE_AVATAR_SIZE 112
 
 #define BADGE_PNG_ROW_BYTES 288U
 #define BADGE_PNG_RAW_BYTES (156U * 289U)

@@ -77,9 +77,7 @@ void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_
         }
         if (!state->passkey_visible) {
             uint64_t idle_ms = elapsed_since(now_ms, state->last_activity_ms);
-            if (state->power != BADGE_POWER_OFF && idle_ms >= BADGE_OFF_AFTER_MS) {
-                set_power(state, BADGE_POWER_OFF, action);
-            } else if (state->power == BADGE_POWER_ON && idle_ms >= BADGE_DIM_AFTER_MS) {
+            if (state->power == BADGE_POWER_ON && idle_ms >= BADGE_DIM_AFTER_MS) {
                 set_power(state, BADGE_POWER_DIM, action);
             }
         }

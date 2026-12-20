@@ -47,8 +47,9 @@ or pixel theme are reused.
 - Optional computer bridge (`host/opencode_bridge.py`) for setups without badge
   Wi-Fi: it polls OpenCode and sends the same snapshots over BLE NUS, also read-only
   and never posting approvals or answers.
-- Power friendly backlight policy: full brightness on activity, dim after 15 s, off
-  after 45 s; any button or a pairing request wakes the screen.
+- Power friendly backlight policy: full brightness on activity, dim after 15 s;
+  it never turns off automatically. Any button or a pairing request wakes the
+  screen.
 
 ## Controls
 
