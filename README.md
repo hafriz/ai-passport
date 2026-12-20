@@ -31,7 +31,7 @@ or pixel theme are reused.
     A TRAECARD client may also send an extended `email` key (up to 63 bytes) that
     overrides `intro`.
   - Avatar images are 96x156 8-bit RGB PNGs (the format the app sends). The badge
-    centre-crops and scales them to an 80x80 RGB565 picture for the profile header.
+    centre-crops and scales them to an 84x84 RGB565 picture for the profile header.
   - Other config keys sent by the app (`time`, `img_mode`, `sleep_min`, `volume`,
     ...) are accepted and ignored so the app's sync flow completes normally.
 - Battery indicator in the top-right corner, hidden when the optional gauge is not
@@ -99,7 +99,7 @@ All BLE lines are newline-delimited ASCII JSON and fit in one bounded line buffe
   - `type 0x02` IMAGE: streamed as BEGIN `[0x00][u32 LE length]`, DATA
     `[0x01][<=220 bytes]` and END `[0x02]`. The badge decodes the official 96x156
     RGB PNG avatar incrementally as DATA arrives (no whole-image buffer; 48 KiB
-    protocol cap), saves the 80x80 RGB565 result to NVS and replies DONE. Streams
+    protocol cap), saves the 84x84 RGB565 result to NVS and replies DONE. Streams
     over 48 KiB return `0x15`; other image formats (for example full-screen JPEG)
     fail decoding with `0x17`.
   - `type 0x03` SCORE (boot music) and `type 0x07` CONTROL are not supported and

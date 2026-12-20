@@ -566,7 +566,7 @@ static void test_png_avatar_decode(void)
 {
     static uint8_t png[48000];
     static uint16_t avatar[BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE];
-    static const int sample[] = {0, 1, 40, 79};
+    static const int sample[] = {0, 1, 42, 83};
     size_t length;
     size_t i;
 

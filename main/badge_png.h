@@ -5,14 +5,14 @@
 // deliberately supports only what that transfer needs: no palette, no
 // interlace, no compressed deflate blocks. Filter types 0-4 are supported so a
 // re-encoded avatar still decodes. The output is a square RGB565 avatar
-// (96x96 centre crop scaled to 80x80) ready for the profile header.
+// (96x96 centre crop scaled to 84x84) ready for the profile header.
 #pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#define BADGE_AVATAR_SIZE 80
+#define BADGE_AVATAR_SIZE 84
 
 #define BADGE_PNG_ROW_BYTES 288U
 #define BADGE_PNG_RAW_BYTES (156U * 289U)
