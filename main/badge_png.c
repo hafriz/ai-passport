@@ -276,7 +276,7 @@ bool badge_png_stream_feed(badge_png_stream_t *stream, const uint8_t *data, size
     static const uint8_t signature[8] = {0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a};
     size_t i;
 
-    if (stream == NULL) {
+    if (stream == NULL || stream->out == NULL) {
         return false;
     }
     if (stream->state == PNG_STATE_FAILED || stream->state == PNG_STATE_DONE) {

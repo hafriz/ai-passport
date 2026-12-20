@@ -1,6 +1,7 @@
 #include "badge_ble.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef BADGE_BLE_HOST_TEST
@@ -173,7 +174,7 @@ static uint8_t s_own_addr_type;
 static badge_tc_frame_parser_t s_tc_parser;
 static badge_tc_image_stream_t s_tc_image_stream;
 static badge_png_stream_t s_tc_png_stream;
-static uint16_t s_tc_avatar_stage[BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE];
+static uint16_t *s_tc_avatar_stage;
 static uint8_t s_tc_identity[BADGE_TC_IDENTITY_LENGTH];
 static struct ble_npl_event s_delete_bonds_event;
 static struct ble_npl_event s_termination_recovery_event;
@@ -526,11 +527,15 @@ static void badge_tc_on_frame(void *context, uint8_t type, const uint8_t *payloa
         badge_tc_stream_result_t result;
 
         if (payload != NULL && length > 0U && payload[0] == 0x00U) {
+            if (s_tc_avatar_stage == NULL) {
+                s_tc_avatar_stage = malloc(BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE *
+                                           sizeof(uint16_t));
+            }
             badge_png_stream_init(&s_tc_png_stream, s_tc_avatar_stage);
         }
         result = badge_tc_image_stream_feed(&s_tc_image_stream, payload, length, &status);
         if (result == BADGE_TC_STREAM_DONE) {
-            if (!badge_png_stream_finish(&s_tc_png_stream)) {
+            if (s_tc_avatar_stage == NULL || !badge_png_stream_finish(&s_tc_png_stream)) {
                 badge_tc_emit_status(feed->generation, type, BADGE_TC_STATUS_DECODE);
                 break;
             }
@@ -539,7 +544,7 @@ static void badge_tc_on_frame(void *context, uint8_t type, const uint8_t *payloa
                     .type = BADGE_BLE_EVENT_TC_IMAGE,
                     .data.tc_image = {
                         .data = (const uint8_t *)s_tc_avatar_stage,
-                        .length = sizeof(s_tc_avatar_stage),
+                        .length = BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE * sizeof(uint16_t),
                         .type = type,
                         .connection_generation = feed->generation,
                     },
@@ -1272,42 +1277,10 @@ static int badge_gap_event(struct ble_gap_event *event, void *context)
             };
             badge_emit(&connected_event);
         }
-        {
-            bool initiate_security;
-
-            xSemaphoreTake(s_ble.mutex, portMAX_DELAY);
-            initiate_security = badge_ble_transport_available(
-                                    s_ble.start_requested, s_ble.stop_pending) &&
-                                !s_ble.delete_bonds_pending &&
-                                s_ble.conn_handle == event->connect.conn_handle;
-            xSemaphoreGive(s_ble.mutex);
-            if (!initiate_security) {
-                return 0;
-            }
-
-            int rc = ble_gap_security_initiate(event->connect.conn_handle);
-            if (rc != 0) {
-                bool publish_event;
-                badge_ble_event_t encryption_event = {
-                    .type = BADGE_BLE_EVENT_ENCRYPTION,
-                    .data.encryption.status = rc,
-                };
-
-                xSemaphoreTake(s_ble.mutex, portMAX_DELAY);
-                publish_event = badge_ble_transport_available(
-                                    s_ble.start_requested, s_ble.stop_pending) &&
-                                !s_ble.delete_bonds_pending &&
-                                s_ble.conn_handle == event->connect.conn_handle;
-                if (publish_event) {
-                    encryption_event.data.encryption.connection_generation =
-                        s_ble.connection_generation;
-                }
-                xSemaphoreGive(s_ble.mutex);
-                if (publish_event) {
-                    badge_emit(&encryption_event);
-                }
-            }
-        }
+        /* Do not force SMP pairing on connect: the AI Passport app expects to
+         * subscribe/read TRAECARD immediately without a passkey prompt. The
+         * OpenCode NUS link still requires pairing, initiated from the host
+         * OS Bluetooth UI (or by a central that requests security itself). */
         return 0;
 
     case BLE_GAP_EVENT_DISCONNECT:
@@ -1690,7 +1663,7 @@ esp_err_t badge_ble_init(const badge_ble_config_t *config)
     }
     badge_tc_frame_parser_init(&s_tc_parser);
     badge_tc_image_stream_init(&s_tc_image_stream, badge_tc_png_data, NULL);
-    badge_png_stream_init(&s_tc_png_stream, s_tc_avatar_stage);
+    badge_png_stream_init(&s_tc_png_stream, NULL);
 
     rc = badge_ble_lifecycle_init(&lifecycle_ops, &retry_safe);
     if (rc != 0) {
@@ -1880,6 +1853,12 @@ esp_err_t badge_ble_workcard_reply(uint32_t expected_generation, uint8_t type, u
     }
     reply[0] = type;
     reply[1] = status;
+
+    /* The app task has already copied the decoded avatar before replying. */
+    if (s_tc_avatar_stage != NULL) {
+        free(s_tc_avatar_stage);
+        s_tc_avatar_stage = NULL;
+    }
 
     xSemaphoreTake(s_ble.mutex, portMAX_DELAY);
     if (!badge_ble_transport_available(s_ble.start_requested, s_ble.stop_pending) ||

@@ -18,7 +18,7 @@
 #include "badge_opencode.h"
 #include "badge_settings.h"
 
-#define NET_TASK_STACK 8192U
+#define NET_TASK_STACK 6144U
 #define NET_TASK_PRIORITY 4U
 #define HTTP_TIMEOUT_MS 4000
 #define HTTP_MAX_BODY (32U * 1024U)
@@ -41,6 +41,7 @@ typedef struct {
 static TaskHandle_t s_task;
 static badge_net_event_cb_t s_callback;
 static void *s_callback_context;
+static bool s_wifi_driver_ready;
 static bool s_wifi_started;
 static bool s_wifi_connected;
 static bool s_wifi_disconnect_pending;
@@ -376,6 +377,42 @@ static void wait_ms(uint32_t milliseconds)
     (void)ulTaskNotifyTake(pdTRUE, ticks);
 }
 
+static bool init_wifi_driver(void)
+{
+    esp_err_t err;
+    wifi_init_config_t init_config;
+
+    if (s_wifi_driver_ready) {
+        return true;
+    }
+    err = esp_netif_init();
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGE(TAG, "netif init failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = esp_event_loop_create_default();
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGE(TAG, "event loop init failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    if (esp_netif_create_default_wifi_sta() == NULL) {
+        ESP_LOGE(TAG, "Wi-Fi station netif creation failed");
+        return false;
+    }
+    init_config = (wifi_init_config_t)WIFI_INIT_CONFIG_DEFAULT();
+    err = esp_wifi_init(&init_config);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Wi-Fi init failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event_handler, NULL);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, ip_event_handler, NULL);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP, ip_event_handler, NULL);
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    s_wifi_driver_ready = true;
+    return true;
+}
+
 static void configure_wifi(const badge_settings_t *settings)
 {
     wifi_config_t wifi_config;
@@ -447,32 +484,6 @@ static void net_task(void *arg)
     memset(&applied, 0, sizeof(applied));
     applied.interval_s = BADGE_NET_INTERVAL_DEFAULT;
 
-    esp_err_t err = esp_netif_init();
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-        ESP_LOGE(TAG, "netif init failed: %s", esp_err_to_name(err));
-    }
-    err = esp_event_loop_create_default();
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-        ESP_LOGE(TAG, "event loop init failed: %s", esp_err_to_name(err));
-    }
-    if (esp_netif_create_default_wifi_sta() == NULL) {
-        ESP_LOGE(TAG, "Wi-Fi station netif creation failed");
-    }
-    {
-        wifi_init_config_t init_config = WIFI_INIT_CONFIG_DEFAULT();
-        err = esp_wifi_init(&init_config);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Wi-Fi init failed: %s", esp_err_to_name(err));
-            emit_state(BADGE_NET_ERROR);
-            vTaskDelete(NULL);
-            return;
-        }
-    }
-    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event_handler, NULL);
-    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, ip_event_handler, NULL);
-    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP, ip_event_handler, NULL);
-    esp_wifi_set_mode(WIFI_MODE_STA);
-
     for (;;) {
         uint32_t generation = badge_settings_generation();
         badge_settings_t current;
@@ -491,17 +502,38 @@ static void net_task(void *arg)
             ip_reported = false;
             connect_sent = false;
             if (wifi_changed) {
-                configure_wifi(&applied);
-                wifi_config_applied = applied.wifi_ssid[0] != '\0';
+                if (s_wifi_driver_ready) {
+                    configure_wifi(&applied);
+                    wifi_config_applied = applied.wifi_ssid[0] != '\0';
+                } else {
+                    wifi_config_applied = false;
+                }
                 attempt_started = xTaskGetTickCount();
                 connect_sent = false;
             }
         }
 
-        if (applied.wifi_ssid[0] == '\0' || !wifi_config_applied) {
+        if (applied.wifi_ssid[0] == '\0') {
+            if (wifi_config_applied) {
+                configure_wifi(&applied);
+                wifi_config_applied = false;
+            }
             emit_state(BADGE_NET_DISABLED);
             wait_ms(500);
             continue;
+        }
+        if (!wifi_config_applied) {
+            /* Initialize the Wi-Fi driver only when credentials exist so an
+             * unconfigured badge keeps its RAM for BLE/LVGL. */
+            if (!init_wifi_driver()) {
+                emit_state(BADGE_NET_ERROR);
+                wait_ms(2000);
+                continue;
+            }
+            configure_wifi(&applied);
+            wifi_config_applied = true;
+            attempt_started = xTaskGetTickCount();
+            connect_sent = false;
         }
 
         if (!s_wifi_connected) {

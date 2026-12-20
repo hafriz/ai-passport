@@ -108,9 +108,10 @@ All BLE lines are newline-delimited ASCII JSON and fit in one bounded line buffe
   from the Bluetooth MAC at bytes 2..25 and `OpenCode` hardware text at bytes
   58..65.
 - TRAECARD reads and writes are accepted on the single active BLE link without
-  requiring a pairing flow, matching the official app's behaviour. The badge still
-  requests LE Secure Connections pairing on connect for the OpenCode NUS link, whose
-  snapshot traffic and commands require the authenticated, bonded passkey link.
+  requiring a pairing flow, matching the official app's behaviour. The badge does
+  not force pairing on connect; the OpenCode NUS link requires the authenticated,
+  bonded LE Secure Connections passkey link, initiated from the host OS Bluetooth
+  pairing UI (the badge shows the six-digit passkey).
 
 ## Badge Wi-Fi setup (recommended)
 
@@ -221,10 +222,10 @@ mapping/auth/chunking with a local mock OpenCode server.
   a hidden indicator instead of blocking startup.
 - BLE device name: `OpenCode-XXYYZZ` derived from the Bluetooth MAC address.
 - NimBLE is configured for a single encrypted peripheral connection with LE Secure
-  Connections, bonding persistence in NVS, and passkey entry. The badge starts
-  pairing as soon as a central connects, so the phone shows its passkey prompt while
-  the badge shows the six-digit code; cancelling pairing leaves the TRAECARD profile
-  service usable but keeps the OpenCode NUS link unavailable until paired and bonded.
+  Connections, bonding persistence in NVS, and passkey entry. Pair from the host's
+  Bluetooth settings to use the OpenCode NUS link; the badge shows the six-digit
+  code. The TRAECARD profile service remains usable without pairing, and the Wi-Fi
+  driver is initialized only after Wi-Fi credentials are configured to preserve RAM.
 
 ## Known limits
 
