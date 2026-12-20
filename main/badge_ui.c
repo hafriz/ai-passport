@@ -59,9 +59,11 @@ static bool s_profile_name_small;
 static lv_obj_t *s_sprite_canvas;
 static lv_obj_t *s_mood_label;
 static lv_obj_t *s_companion_host;
+static lv_obj_t *s_companion_stat_a;
+static lv_obj_t *s_companion_stat_b;
+static lv_obj_t *s_companion_stat_c;
 
 static lv_obj_t *s_sessions_summary;
-static lv_obj_t *s_sessions_tokens;
 static lv_obj_t *s_session_cards[BADGE_SESSION_MAX];
 static lv_obj_t *s_session_titles[BADGE_SESSION_MAX];
 static lv_obj_t *s_session_subs[BADGE_SESSION_MAX];
@@ -284,33 +286,31 @@ static void build_footer(void)
                               COL_DIM, LV_TEXT_ALIGN_CENTER);
 }
 
-static void build_companion_page(void)
+static void build_profile_page(void)
 {
-    lv_obj_t *page = s_pages[BADGE_SCREEN_COMPANION];
+    lv_obj_t *page = s_pages[BADGE_SCREEN_PROFILE];
     lv_obj_t *profile_card;
-    int x;
 
-    /* Profile header: avatar on the left, name / designation beside it and
-     * the email across the bottom. Editable from the AI Passport app over the
-     * TRAECARD service. */
-    profile_card = add_box(page, UI_MARGIN, 40, UI_CONTENT_W, 138, COL_CARD, 12, COL_LINE, 1);
+    /* Digital badge page: only the profile card, avatar, name, designation and
+     * email, editable from the AI Passport app over TRAECARD. */
+    profile_card = add_box(page, UI_MARGIN, 44, UI_CONTENT_W, 232, COL_CARD, 14, COL_LINE, 1);
     if (profile_card != NULL) {
-        s_profile_name = add_label(profile_card, 96, 14, 104, "Your Name",
-                                   &lv_font_montserrat_20, COL_TEXT, LV_TEXT_ALIGN_LEFT);
-        s_profile_title = add_wrap_label_align(profile_card, 96, 40, 104, 32, "Designation",
+        s_profile_name = add_label(profile_card, 4, 120, 200, "Your Name",
+                                   &lv_font_montserrat_20, COL_TEXT, LV_TEXT_ALIGN_CENTER);
+        s_profile_title = add_wrap_label_align(profile_card, 4, 146, 200, 32, "Designation",
                                                &lv_font_montserrat_14, COL_ACCENT,
-                                               LV_TEXT_ALIGN_LEFT);
-        s_profile_email = add_label(profile_card, 8, 112, 192, "you@example.com",
-                                    &lv_font_montserrat_14, COL_DIM, LV_TEXT_ALIGN_LEFT);
+                                               LV_TEXT_ALIGN_CENTER);
+        s_profile_email = add_label(profile_card, 4, 190, 200, "you@example.com",
+                                    &lv_font_montserrat_14, COL_DIM, LV_TEXT_ALIGN_CENTER);
     }
-    (void)add_box(page, 23, 53, BADGE_AVATAR_SIZE + 2, BADGE_AVATAR_SIZE + 2, COL_BG, 10,
+    (void)add_box(page, 71, 55, BADGE_AVATAR_SIZE + 2, BADGE_AVATAR_SIZE + 2, COL_BG, 14,
                   COL_LINE, 1);
-    s_avatar_placeholder = add_label(page, 24, 54 + (BADGE_AVATAR_SIZE - UI_LINE_H_14) / 2,
+    s_avatar_placeholder = add_label(page, 72, 56 + (BADGE_AVATAR_SIZE - UI_LINE_H_14) / 2,
                                      BADGE_AVATAR_SIZE, "PHOTO", &lv_font_montserrat_14, COL_DIM,
                                      LV_TEXT_ALIGN_CENTER);
     s_avatar_image = lv_image_create(page);
     if (s_avatar_image != NULL) {
-        lv_obj_set_pos(s_avatar_image, 24, 54);
+        lv_obj_set_pos(s_avatar_image, 72, 56);
         lv_obj_set_size(s_avatar_image, BADGE_AVATAR_SIZE, BADGE_AVATAR_SIZE);
         memset(&s_avatar_dsc, 0, sizeof(s_avatar_dsc));
         s_avatar_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
@@ -321,8 +321,18 @@ static void build_companion_page(void)
         s_avatar_dsc.data_size = BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE * 2;
         lv_obj_add_flag(s_avatar_image, LV_OBJ_FLAG_HIDDEN);
     }
+}
 
-    /* Companion below the profile header. */
+static void build_companion_page(void)
+{
+    lv_obj_t *page = s_pages[BADGE_SCREEN_COMPANION];
+    lv_obj_t *card;
+
+    s_mood_label = add_label(page, UI_MARGIN, 48, UI_CONTENT_W, "OFFLINE",
+                             &lv_font_montserrat_12, COL_DIM, LV_TEXT_ALIGN_CENTER);
+    s_companion_host = add_label(page, UI_MARGIN, 65, UI_CONTENT_W, "Waiting for secure link",
+                                 &lv_font_montserrat_14, COL_DIM, LV_TEXT_ALIGN_CENTER);
+
     s_sprite_canvas = lv_canvas_create(page);
     if (s_sprite_canvas != NULL) {
         unsigned i;
@@ -330,7 +340,7 @@ static void build_companion_page(void)
 
         lv_canvas_set_buffer(s_sprite_canvas, s_sprite_buffer, BADGE_SPRITE_CANVAS_W,
                              BADGE_SPRITE_CANVAS_H, LV_COLOR_FORMAT_I4);
-        lv_obj_set_pos(s_sprite_canvas, 14, 180);
+        lv_obj_set_pos(s_sprite_canvas, (UI_W - BADGE_SPRITE_CANVAS_W) / 2, 92);
         for (i = 0; i < 16U; ++i) {
             lv_canvas_set_palette(s_sprite_canvas, (uint8_t)i,
                                   lv_color_to_32(lv_color_hex(s_sprite_palette[i]), LV_OPA_COVER));
@@ -341,11 +351,15 @@ static void build_companion_page(void)
         s_sprite_surface_ready = true;
     }
 
-    x = 120;
-    s_mood_label = add_label(page, x, 194, 104, "OFFLINE", &lv_font_montserrat_12, COL_DIM,
-                             LV_TEXT_ALIGN_LEFT);
-    s_companion_host = add_wrap_label_align(page, x, 212, 104, 48, "Waiting for secure link",
-                                            &lv_font_montserrat_14, COL_DIM, LV_TEXT_ALIGN_LEFT);
+    card = add_box(page, UI_MARGIN, 196, UI_CONTENT_W, 76, COL_CARD, 10, COL_LINE, 1);
+    if (card != NULL) {
+        s_companion_stat_a = add_label(card, 10, 8, 188, "--", &lv_font_montserrat_14, COL_TEXT,
+                                       LV_TEXT_ALIGN_LEFT);
+        s_companion_stat_b = add_label(card, 10, 30, 188, "--", &lv_font_montserrat_14, COL_TEXT,
+                                       LV_TEXT_ALIGN_LEFT);
+        s_companion_stat_c = add_label(card, 10, 52, 188, "--", &lv_font_montserrat_14, COL_DIM,
+                                       LV_TEXT_ALIGN_LEFT);
+    }
 }
 
 static void build_sessions_page(void)
@@ -355,18 +369,16 @@ static void build_sessions_page(void)
 
     (void)add_label(page, UI_MARGIN, 46, UI_CONTENT_W, "SESSIONS", &lv_font_montserrat_20, COL_TEXT,
                     LV_TEXT_ALIGN_LEFT);
-    s_sessions_summary = add_label(page, UI_MARGIN, 72, UI_CONTENT_W, "", &lv_font_montserrat_14,
+    s_sessions_summary = add_label(page, UI_MARGIN, 73, UI_CONTENT_W, "", &lv_font_montserrat_14,
                                    COL_DIM, LV_TEXT_ALIGN_LEFT);
-    s_sessions_tokens = add_label(page, UI_MARGIN, 90, UI_CONTENT_W, "", &lv_font_montserrat_14,
-                                  COL_DIM, LV_TEXT_ALIGN_LEFT);
     for (i = 0; i < (int)BADGE_SESSION_MAX; ++i) {
-        lv_obj_t *card = add_box(page, UI_MARGIN, 112 + i * 54, UI_CONTENT_W, 48, COL_CARD, 10,
+        lv_obj_t *card = add_box(page, UI_MARGIN, 96 + i * 58, UI_CONTENT_W, 52, COL_CARD, 10,
                                  COL_LINE, 1);
         s_session_cards[i] = card;
         if (card != NULL) {
-            s_session_titles[i] = add_label(card, 10, 5, 188, "", &lv_font_montserrat_14, COL_TEXT,
+            s_session_titles[i] = add_label(card, 10, 8, 188, "", &lv_font_montserrat_14, COL_TEXT,
                                             LV_TEXT_ALIGN_LEFT);
-            s_session_subs[i] = add_label(card, 10, 24, 188, "", &lv_font_montserrat_14, COL_DIM,
+            s_session_subs[i] = add_label(card, 10, 28, 188, "", &lv_font_montserrat_14, COL_DIM,
                                           LV_TEXT_ALIGN_LEFT);
         }
     }
@@ -474,6 +486,7 @@ bool badge_ui_init(void)
     build_header();
     build_footer();
 
+    build_profile_page();
     build_companion_page();
     build_sessions_page();
     build_alerts_page();
@@ -544,7 +557,7 @@ static void refresh_profile(const badge_view_t *view)
 
         lv_text_get_size(&measured, name, &lv_font_montserrat_20, 0, 0, LV_COORD_MAX,
                          LV_TEXT_FLAG_NONE);
-        use_small_name_font = measured.x > 104;
+        use_small_name_font = measured.x > 200;
     }
     if (s_profile_name != NULL && use_small_name_font != s_profile_name_small) {
         const lv_font_t *font = use_small_name_font ? &lv_font_montserrat_14
@@ -588,6 +601,7 @@ static void refresh_companion(const badge_view_t *view, uint32_t frame)
 {
     char buffer[128];
     char age[16];
+    char tokens[16];
     const char *mood_text;
     uint32_t mood_color;
     badge_sprite_mood_t mood;
@@ -626,7 +640,7 @@ static void refresh_companion(const badge_view_t *view, uint32_t frame)
             set_text(s_companion_host, "Wi-Fi / server error");
         } else if (view->net_state == BADGE_NET_CONNECTED) {
             if (!view->has_snapshot) {
-                set_text(s_companion_host, "Wi-Fi connected - waiting for data");
+                set_text(s_companion_host, "Wi-Fi up - waiting for data");
             } else {
                 (void)snprintf(buffer, sizeof(buffer), "Snapshot stale for %s", age);
                 set_text(s_companion_host, buffer);
@@ -654,22 +668,35 @@ static void refresh_companion(const badge_view_t *view, uint32_t frame)
         }
     }
 
+    (void)snprintf(buffer, sizeof(buffer), "%lu running | %lu idle",
+                   (unsigned long)view->busy_count, (unsigned long)view->idle_count);
+    set_text(s_companion_stat_a, buffer);
+
+    badge_format_tokens(view->total_tokens, tokens, sizeof(tokens));
+    (void)snprintf(buffer, sizeof(buffer), "%s tokens | %lu sessions", tokens,
+                   (unsigned long)view->total_sessions);
+    set_text(s_companion_stat_b, buffer);
+
+    if (view->has_snapshot) {
+        (void)snprintf(buffer, sizeof(buffer), "seq %lu | fw %s", (unsigned long)view->seq,
+                       BADGE_FW_VERSION);
+    } else {
+        (void)snprintf(buffer, sizeof(buffer), "fw %s | proto v%u", BADGE_FW_VERSION,
+                       (unsigned)BADGE_PROTO_VERSION);
+    }
+    set_text(s_companion_stat_c, buffer);
 }
 
 static void refresh_sessions(const badge_view_t *view)
 {
     char buffer[128];
     char age[16];
-    char tokens[16];
     int i;
 
-    (void)snprintf(buffer, sizeof(buffer), "%lu run %lu idle", (unsigned long)view->busy_count,
+    (void)snprintf(buffer, sizeof(buffer), "%lu total | %lu busy | %lu idle",
+                   (unsigned long)view->total_sessions, (unsigned long)view->busy_count,
                    (unsigned long)view->idle_count);
     set_text(s_sessions_summary, buffer);
-    badge_format_tokens(view->total_tokens, tokens, sizeof(tokens));
-    (void)snprintf(buffer, sizeof(buffer), "%lu sessions | %s tokens",
-                   (unsigned long)view->total_sessions, tokens);
-    set_text(s_sessions_tokens, buffer);
 
     if (view->session_count == 0U) {
         lv_obj_remove_flag(s_sessions_empty, LV_OBJ_FLAG_HIDDEN);

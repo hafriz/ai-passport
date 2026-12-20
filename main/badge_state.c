@@ -39,7 +39,7 @@ void badge_state_init(badge_state_t *state, uint64_t now_ms)
         return;
     }
     memset(state, 0, sizeof(*state));
-    state->screen = BADGE_SCREEN_COMPANION;
+    state->screen = BADGE_SCREEN_PROFILE;
     state->power = BADGE_POWER_ON;
     state->last_activity_ms = now_ms;
     state->net_state = BADGE_NET_DISABLED;

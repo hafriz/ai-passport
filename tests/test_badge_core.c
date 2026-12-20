@@ -145,7 +145,7 @@ static void test_state_link_and_passkey(void)
     assert(view.overall == BADGE_OVERALL_OFFLINE);
     assert(view.stale);
     assert(!view.has_snapshot);
-    assert(view.screen == BADGE_SCREEN_COMPANION);
+    assert(view.screen == BADGE_SCREEN_PROFILE);
 
     badge_state_set_ble_ready(&state, true);
     badge_state_view(&state, 1000U, &battery, &view);
@@ -260,8 +260,23 @@ static void test_state_navigation_and_power(void)
 
     event.type = BADGE_EVENT_KEY_DOWN;
     badge_state_apply(&state, &event, now, &action);
+    assert(state.screen == BADGE_SCREEN_COMPANION);
+    event.type = BADGE_EVENT_KEY_DOWN;
+    badge_state_apply(&state, &event, now, &action);
     assert(state.screen == BADGE_SCREEN_SESSIONS);
     event.type = BADGE_EVENT_KEY_DOWN;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.screen == BADGE_SCREEN_ALERTS);
+    event.type = BADGE_EVENT_KEY_DOWN;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.screen == BADGE_SCREEN_LINK);
+    event.type = BADGE_EVENT_KEY_DOWN;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.screen == BADGE_SCREEN_PROFILE);
+    event.type = BADGE_EVENT_KEY_UP;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.screen == BADGE_SCREEN_LINK);
+    event.type = BADGE_EVENT_KEY_UP;
     badge_state_apply(&state, &event, now, &action);
     assert(state.screen == BADGE_SCREEN_ALERTS);
     event.type = BADGE_EVENT_KEY_UP;
@@ -272,7 +287,7 @@ static void test_state_navigation_and_power(void)
     assert(state.screen == BADGE_SCREEN_COMPANION);
     event.type = BADGE_EVENT_KEY_UP;
     badge_state_apply(&state, &event, now, &action);
-    assert(state.screen == BADGE_SCREEN_LINK);
+    assert(state.screen == BADGE_SCREEN_PROFILE);
 
     event.type = BADGE_EVENT_KEY_OK;
     badge_state_apply(&state, &event, now, &action);
@@ -566,7 +581,7 @@ static void test_png_avatar_decode(void)
 {
     static uint8_t png[48000];
     static uint16_t avatar[BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE];
-    static const int sample[] = {0, 1, 42, 83};
+    static const int sample[] = {0, 1, 48, 95};
     size_t length;
     size_t i;
 
