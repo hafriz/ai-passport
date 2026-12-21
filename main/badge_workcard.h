@@ -50,6 +50,8 @@ typedef struct {
     char email[BADGE_PROFILE_EMAIL_MAX];
     bool has_sleep_min;
     uint32_t sleep_min;
+    bool has_time;
+    uint32_t time_epoch;
 } badge_tc_config_t;
 
 /* Parses one JSON config frame. Returns BADGE_TC_STATUS_DONE on success or

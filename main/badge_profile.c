@@ -13,6 +13,7 @@
 #define PROFILE_KEY_EMAIL "email"
 #define PROFILE_KEY_AVATAR "avatar"
 #define PROFILE_KEY_SLEEP_MIN "sleep_min"
+#define PROFILE_KEY_TIME "time"
 
 static const char *const TAG = "badge_profile";
 static badge_profile_text_t s_text = {
@@ -21,6 +22,7 @@ static badge_profile_text_t s_text = {
     .email = "you@example.com",
 };
 static uint32_t s_sleep_min = BADGE_SLEEP_MIN_DEFAULT;
+static uint32_t s_time_epoch;
 static uint16_t s_avatar[BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE];
 static bool s_avatar_present;
 static uint32_t s_avatar_revision;
@@ -63,6 +65,7 @@ void badge_profile_init(void)
     size_t blob_length = sizeof(s_avatar);
 
     s_sleep_min = BADGE_SLEEP_MIN_DEFAULT;
+    s_time_epoch = 0U;
     s_avatar_present = false;
     s_avatar_revision = 0U;
     memset(s_avatar, 0, sizeof(s_avatar));
@@ -78,6 +81,13 @@ void badge_profile_init(void)
 
         if (nvs_get_u32(handle, PROFILE_KEY_SLEEP_MIN, &sleep_min) == ESP_OK) {
             s_sleep_min = sleep_min;
+        }
+    }
+    {
+        uint32_t time_epoch = 0U;
+
+        if (nvs_get_u32(handle, PROFILE_KEY_TIME, &time_epoch) == ESP_OK) {
+            s_time_epoch = time_epoch;
         }
     }
     if (nvs_get_blob(handle, PROFILE_KEY_AVATAR, NULL, &blob_length) == ESP_OK &&
@@ -98,9 +108,39 @@ uint32_t badge_profile_sleep_min(void)
     return s_sleep_min;
 }
 
+uint32_t badge_profile_epoch(void)
+{
+    return s_time_epoch;
+}
+
 const uint16_t *badge_profile_avatar_pixels(void)
 {
     return s_avatar;
+}
+
+uint16_t *badge_profile_avatar_edit_buffer(void)
+{
+    return s_avatar;
+}
+
+void badge_profile_avatar_reload(void)
+{
+    nvs_handle_t handle;
+    size_t blob_length = sizeof(s_avatar);
+
+    s_avatar_present = false;
+    memset(s_avatar, 0, sizeof(s_avatar));
+    if (nvs_open(PROFILE_NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+        if (nvs_get_blob(handle, PROFILE_KEY_AVATAR, NULL, &blob_length) == ESP_OK &&
+            blob_length == sizeof(s_avatar) && read_avatar_blob(handle, s_avatar)) {
+            s_avatar_present = true;
+        }
+        nvs_close(handle);
+    }
+    ++s_avatar_revision;
+    if (s_avatar_revision == 0U) {
+        s_avatar_revision = 1U;
+    }
 }
 
 bool badge_profile_avatar_present(void)
@@ -119,6 +159,9 @@ uint8_t badge_profile_apply_config(const badge_tc_config_t *config)
     uint32_t next_sleep_min = config != NULL && config->has_sleep_min
                                   ? config->sleep_min
                                   : s_sleep_min;
+    uint32_t next_time = config != NULL && config->has_time
+                             ? config->time_epoch
+                             : s_time_epoch;
     nvs_handle_t handle;
     esp_err_t err;
     bool changed = false;
@@ -141,6 +184,9 @@ uint8_t badge_profile_apply_config(const badge_tc_config_t *config)
     if (config->has_sleep_min) {
         changed = changed || next_sleep_min != s_sleep_min;
     }
+    if (config->has_time) {
+        changed = changed || next_time != s_time_epoch;
+    }
     if (!changed) {
         return BADGE_TC_STATUS_DONE;
     }
@@ -160,6 +206,9 @@ uint8_t badge_profile_apply_config(const badge_tc_config_t *config)
     if (err == ESP_OK && config->has_sleep_min) {
         err = nvs_set_u32(handle, PROFILE_KEY_SLEEP_MIN, next_sleep_min);
     }
+    if (err == ESP_OK && config->has_time) {
+        err = nvs_set_u32(handle, PROFILE_KEY_TIME, next_time);
+    }
     if (err == ESP_OK) {
         err = nvs_commit(handle);
     }
@@ -170,6 +219,7 @@ uint8_t badge_profile_apply_config(const badge_tc_config_t *config)
     }
     s_text = next;
     s_sleep_min = next_sleep_min;
+    s_time_epoch = next_time;
     return BADGE_TC_STATUS_DONE;
 }
 
@@ -193,7 +243,9 @@ uint8_t badge_profile_apply_avatar(const uint16_t *pixels)
         ESP_LOGW(TAG, "avatar save failed: %s", esp_err_to_name(err));
         return BADGE_TC_STATUS_STORAGE;
     }
-    memcpy(s_avatar, pixels, sizeof(s_avatar));
+    if (pixels != s_avatar) {
+        memcpy(s_avatar, pixels, sizeof(s_avatar));
+    }
     s_avatar_present = true;
     ++s_avatar_revision;
     if (s_avatar_revision == 0U) {

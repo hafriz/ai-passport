@@ -359,6 +359,40 @@ static void test_state_navigation_and_power(void)
     assert(state.passkey_visible);
 }
 
+static void test_state_clock(void)
+{
+    badge_state_t state;
+    badge_event_t event;
+    badge_action_t action;
+    badge_view_t view;
+    badge_battery_input_t battery = { .available = false, .percent = 0U };
+    char formatted[24];
+
+    badge_state_init(&state, 1000U);
+    badge_state_view(&state, 1000U, &battery, &view);
+    assert(!view.clock_valid);
+
+    badge_state_set_clock(&state, 1700000000U, 1000U);
+    badge_state_view(&state, 1000U, &battery, &view);
+    assert(view.clock_valid);
+    assert(view.clock_local_epoch == 1700000000U + BADGE_CLOCK_TZ_OFFSET_SECONDS);
+    badge_state_view(&state, 1000U + 61000U, &battery, &view);
+    assert(view.clock_local_epoch == 1700000000U + 61U + BADGE_CLOCK_TZ_OFFSET_SECONDS);
+
+    badge_format_clock(1700000000U, formatted, sizeof(formatted));
+    assert(strcmp(formatted, "14/11 22:13") == 0);
+    badge_format_clock(0U, formatted, sizeof(formatted));
+    assert(strcmp(formatted, "01/01 00:00") == 0);
+
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_SNAPSHOT;
+    event.data.snapshot.host_time = 1800000000U;
+    badge_state_apply(&state, &event, 200000U, &action);
+    badge_state_view(&state, 200000U, &battery, &view);
+    assert(view.clock_valid);
+    assert(view.clock_local_epoch == 1800000000U + BADGE_CLOCK_TZ_OFFSET_SECONDS);
+}
+
 static void test_state_sleep_min_auto_off(void)
 {
     badge_state_t state;
@@ -899,8 +933,10 @@ static void test_workcard_config_parse(void)
         "{\"nickname\":\"N\",\"title\":\"T\",\"intro\":\"bio\","
         "\"email\":\"long.address@example.com\"}";
     static const char json_unknown[] =
-        "{\"time\":1700000000,\"img_mode\":\"avatar\",\"volume\":80,"
+        "{\"img_mode\":\"avatar\",\"volume\":80,"
         "\"nested\":{\"a\":[1,true,null,\"x\"]}}";
+    static const char json_time[] = "{\"time\":1700000000}";
+    static const char json_time_string[] = "{\"time\":\"1700000000\"}";
     static const char json_sleep[] = "{\"sleep_min\":15}";
     static const char json_sleep_zero[] = "{\"sleep_min\":0}";
     static const char json_sleep_string[] = "{\"sleep_min\":\"15\"}";
@@ -929,6 +965,14 @@ static void test_workcard_config_parse(void)
     assert(badge_tc_parse_config((const uint8_t *)json_unknown, strlen(json_unknown), &config) ==
            BADGE_TC_STATUS_DONE);
     assert(!badge_tc_config_has_changes(&config));
+
+    assert(badge_tc_parse_config((const uint8_t *)json_time, strlen(json_time), &config) ==
+           BADGE_TC_STATUS_DONE);
+    assert(config.has_time && config.time_epoch == 1700000000U);
+    assert(badge_tc_config_has_changes(&config));
+    assert(badge_tc_parse_config((const uint8_t *)json_time_string,
+                                 strlen(json_time_string), &config) ==
+           BADGE_TC_STATUS_PARSE);
 
     assert(badge_tc_parse_config((const uint8_t *)json_sleep, strlen(json_sleep), &config) ==
            BADGE_TC_STATUS_DONE);
@@ -1331,6 +1375,7 @@ int main(void)
     test_state_snapshot_and_staleness();
     test_state_navigation_and_power();
     test_state_sleep_min_auto_off();
+    test_state_clock();
     test_state_album_event();
     test_state_format_helpers();
     test_state_profile_update();

@@ -43,6 +43,7 @@ static lv_obj_t *s_screen;
 static lv_obj_t *s_pages[UI_PAGE_COUNT_BADGE];
 static lv_obj_t *s_dots[UI_PAGE_COUNT_BADGE];
 static lv_obj_t *s_link_dot;
+static lv_obj_t *s_header_clock;
 static lv_obj_t *s_batt_root;
 static lv_obj_t *s_batt_label;
 static lv_obj_t *s_batt_fill;
@@ -259,6 +260,8 @@ static uint32_t header_dot_color(const badge_view_t *view)
 static void build_header(void)
 {
     s_link_dot = add_box(s_screen, UI_MARGIN, 18, 6, 6, COL_DIM, 3, COL_DIM, 0);
+    s_header_clock = add_label(s_screen, 54, 12, 104, "--/-- --:--", &lv_font_montserrat_14,
+                               COL_TEXT, LV_TEXT_ALIGN_CENTER);
 
     s_batt_root = add_box(s_screen, 166, 12, 60, 18, COL_BG, 0, COL_BG, 0);
     if (s_batt_root != NULL) {
@@ -545,8 +548,17 @@ static void format_pair_code(uint32_t passkey, char *buffer, size_t capacity)
 static void refresh_header(const badge_view_t *view)
 {
     uint32_t dot = header_dot_color(view);
+    char clock_text[24];
 
     set_bg(s_link_dot, dot);
+    if (view->clock_valid) {
+        badge_format_clock(view->clock_local_epoch, clock_text, sizeof(clock_text));
+        set_text(s_header_clock, clock_text);
+        set_color(s_header_clock, COL_TEXT);
+    } else {
+        set_text(s_header_clock, "--/-- --:--");
+        set_color(s_header_clock, COL_DIM);
+    }
 
     if (s_batt_root != NULL) {
         if (!view->battery_available) {

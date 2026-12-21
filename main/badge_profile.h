@@ -16,7 +16,13 @@ void badge_profile_init(void);
 const badge_profile_text_t *badge_profile_text(void);
 /* Auto screen-off time in minutes from the AI Passport app (0 disables). */
 uint32_t badge_profile_sleep_min(void);
+/* Epoch seconds from the AI Passport app (0 when never synced). */
+uint32_t badge_profile_epoch(void);
 const uint16_t *badge_profile_avatar_pixels(void);
+/* Scratch buffer for decoding a new avatar in place without another 25 KB heap allocation. */
+uint16_t *badge_profile_avatar_edit_buffer(void);
+/* Restores the stored avatar after a failed decode/apply. */
+void badge_profile_avatar_reload(void);
 bool badge_profile_avatar_present(void);
 uint32_t badge_profile_avatar_revision(void);
 
