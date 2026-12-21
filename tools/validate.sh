@@ -147,7 +147,7 @@ run_static_checks() {
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_battery_profile.py
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/test_badge_core.c main/badge_protocol.c main/badge_state.c \
-        main/badge_sprite.c main/badge_line.c main/badge_png.c \
+        main/badge_sprite.c main/badge_line.c main/badge_jpeg.c main/badge_png.c \
         main/badge_workcard.c main/badge_json.c main/badge_opencode.c \
         -o "${test_dir}/test_badge_core"
     "${test_dir}/test_badge_core"

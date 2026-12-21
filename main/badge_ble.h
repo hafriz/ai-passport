@@ -49,6 +49,7 @@ typedef enum {
     BADGE_BLE_EVENT_BOND_DELETE_RESULT,
     BADGE_BLE_EVENT_TC_CONFIG,
     BADGE_BLE_EVENT_TC_IMAGE,
+    BADGE_BLE_EVENT_TC_ALBUM,
     BADGE_BLE_EVENT_TC_STATUS,
 } badge_ble_event_type_t;
 
@@ -101,6 +102,11 @@ typedef struct {
             uint8_t status;
             uint32_t connection_generation;
         } tc_status;
+        struct {
+            uint8_t type;
+            uint8_t status;
+            uint32_t connection_generation;
+        } tc_album;
     } data;
 } badge_ble_event_t;
 

@@ -14,6 +14,8 @@
 void badge_profile_init(void);
 
 const badge_profile_text_t *badge_profile_text(void);
+/* Auto screen-off time in minutes from the AI Passport app (0 disables). */
+uint32_t badge_profile_sleep_min(void);
 const uint16_t *badge_profile_avatar_pixels(void);
 bool badge_profile_avatar_present(void);
 uint32_t badge_profile_avatar_revision(void);

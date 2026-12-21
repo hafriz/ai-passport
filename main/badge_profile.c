@@ -12,6 +12,7 @@
 #define PROFILE_KEY_TITLE "title"
 #define PROFILE_KEY_EMAIL "email"
 #define PROFILE_KEY_AVATAR "avatar"
+#define PROFILE_KEY_SLEEP_MIN "sleep_min"
 
 static const char *const TAG = "badge_profile";
 static badge_profile_text_t s_text = {
@@ -19,6 +20,7 @@ static badge_profile_text_t s_text = {
     .title = "Designation",
     .email = "you@example.com",
 };
+static uint32_t s_sleep_min = BADGE_SLEEP_MIN_DEFAULT;
 static uint16_t s_avatar[BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE];
 static bool s_avatar_present;
 static uint32_t s_avatar_revision;
@@ -60,6 +62,7 @@ void badge_profile_init(void)
     nvs_handle_t handle;
     size_t blob_length = sizeof(s_avatar);
 
+    s_sleep_min = BADGE_SLEEP_MIN_DEFAULT;
     s_avatar_present = false;
     s_avatar_revision = 0U;
     memset(s_avatar, 0, sizeof(s_avatar));
@@ -70,6 +73,13 @@ void badge_profile_init(void)
     load_string(handle, PROFILE_KEY_NAME, s_text.name, sizeof(s_text.name));
     load_string(handle, PROFILE_KEY_TITLE, s_text.title, sizeof(s_text.title));
     load_string(handle, PROFILE_KEY_EMAIL, s_text.email, sizeof(s_text.email));
+    {
+        uint32_t sleep_min = BADGE_SLEEP_MIN_DEFAULT;
+
+        if (nvs_get_u32(handle, PROFILE_KEY_SLEEP_MIN, &sleep_min) == ESP_OK) {
+            s_sleep_min = sleep_min;
+        }
+    }
     if (nvs_get_blob(handle, PROFILE_KEY_AVATAR, NULL, &blob_length) == ESP_OK &&
         blob_length == sizeof(s_avatar) && read_avatar_blob(handle, s_avatar)) {
         s_avatar_present = true;
@@ -81,6 +91,11 @@ void badge_profile_init(void)
 const badge_profile_text_t *badge_profile_text(void)
 {
     return &s_text;
+}
+
+uint32_t badge_profile_sleep_min(void)
+{
+    return s_sleep_min;
 }
 
 const uint16_t *badge_profile_avatar_pixels(void)
@@ -101,6 +116,9 @@ uint32_t badge_profile_avatar_revision(void)
 uint8_t badge_profile_apply_config(const badge_tc_config_t *config)
 {
     badge_profile_text_t next = s_text;
+    uint32_t next_sleep_min = config != NULL && config->has_sleep_min
+                                  ? config->sleep_min
+                                  : s_sleep_min;
     nvs_handle_t handle;
     esp_err_t err;
     bool changed = false;
@@ -120,6 +138,9 @@ uint8_t badge_profile_apply_config(const badge_tc_config_t *config)
         copy_field(next.email, sizeof(next.email), config->email);
         changed = changed || strcmp(next.email, s_text.email) != 0;
     }
+    if (config->has_sleep_min) {
+        changed = changed || next_sleep_min != s_sleep_min;
+    }
     if (!changed) {
         return BADGE_TC_STATUS_DONE;
     }
@@ -136,6 +157,9 @@ uint8_t badge_profile_apply_config(const badge_tc_config_t *config)
     if (err == ESP_OK) {
         err = nvs_set_str(handle, PROFILE_KEY_EMAIL, next.email);
     }
+    if (err == ESP_OK && config->has_sleep_min) {
+        err = nvs_set_u32(handle, PROFILE_KEY_SLEEP_MIN, next_sleep_min);
+    }
     if (err == ESP_OK) {
         err = nvs_commit(handle);
     }
@@ -145,6 +169,7 @@ uint8_t badge_profile_apply_config(const badge_tc_config_t *config)
         return BADGE_TC_STATUS_STORAGE;
     }
     s_text = next;
+    s_sleep_min = next_sleep_min;
     return BADGE_TC_STATUS_DONE;
 }
 

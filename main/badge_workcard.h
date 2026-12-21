@@ -48,11 +48,14 @@ typedef struct {
     char name[BADGE_PROFILE_NAME_MAX];
     char title[BADGE_PROFILE_TITLE_MAX];
     char email[BADGE_PROFILE_EMAIL_MAX];
+    bool has_sleep_min;
+    uint32_t sleep_min;
 } badge_tc_config_t;
 
 /* Parses one JSON config frame. Returns BADGE_TC_STATUS_DONE on success or
- * BADGE_TC_STATUS_PARSE / BADGE_TC_STATUS_TOO_LONG. Unknown keys (time,
- * img_mode, volume, ...) are validated and ignored. */
+ * BADGE_TC_STATUS_PARSE / BADGE_TC_STATUS_TOO_LONG. sleep_min is the official
+ * app's auto screen-off time in minutes (0 disables automatic screen-off).
+ * Unknown keys (time, img_mode, volume, ...) are validated and ignored. */
 uint8_t badge_tc_parse_config(const uint8_t *json, size_t length, badge_tc_config_t *out);
 bool badge_tc_config_has_changes(const badge_tc_config_t *config);
 

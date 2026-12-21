@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "badge_album.h"
 #include "badge_png.h"
 #include "badge_sprite.h"
 #include "lvgl.h"
@@ -77,6 +78,10 @@ static lv_obj_t *s_alert_subs[BADGE_PROMPT_MAX];
 static lv_obj_t *s_alerts_empty;
 
 static lv_obj_t *s_link_values[9];
+static lv_obj_t *s_album_overlay;
+static lv_obj_t *s_album_image;
+static lv_obj_t *s_album_placeholder;
+static uint32_t s_album_revision;
 static lv_obj_t *s_pair_overlay;
 static lv_obj_t *s_pair_code;
 
@@ -431,6 +436,24 @@ static void build_link_page(void)
     }
 }
 
+static void build_album_overlay(void)
+{
+    s_album_overlay = add_box(s_screen, 0, 0, UI_W, UI_H, 0x000000, 0, 0x000000, 0);
+    if (s_album_overlay == NULL) {
+        return;
+    }
+    s_album_image = lv_image_create(s_album_overlay);
+    if (s_album_image != NULL) {
+        lv_obj_set_pos(s_album_image, 0, 0);
+        lv_obj_set_size(s_album_image, UI_W, UI_H);
+        lv_obj_add_flag(s_album_image, LV_OBJ_FLAG_HIDDEN);
+    }
+    s_album_placeholder = add_wrap_label(s_album_overlay, 24, 130, UI_W - 48, 64,
+                                         "NO ALBUM PHOTO\nPush a Full-Screen Album photo from AI Passport",
+                                         &lv_font_montserrat_14, COL_DIM);
+    lv_obj_add_flag(s_album_overlay, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void build_pair_overlay(void)
 {
     s_pair_overlay = add_box(s_screen, 0, 0, UI_W, UI_H, COL_BG, 0, COL_BG, 0);
@@ -491,13 +514,17 @@ bool badge_ui_init(void)
     build_sessions_page();
     build_alerts_page();
     build_link_page();
+    build_album_overlay();
 
     build_pair_overlay();
 
-    if (s_sprite_canvas == NULL || s_pair_overlay == NULL) {
+    if (s_sprite_canvas == NULL || s_album_overlay == NULL || s_pair_overlay == NULL) {
         lv_obj_delete(s_screen);
         s_screen = NULL;
         s_sprite_canvas = NULL;
+        s_album_overlay = NULL;
+        s_album_image = NULL;
+        s_album_placeholder = NULL;
         s_pair_overlay = NULL;
         s_sprite_surface_ready = false;
         return false;
@@ -762,13 +789,18 @@ static void refresh_alerts(const badge_view_t *view)
         {
             const badge_prompt_t *prompt = &view->prompts[i];
             bool question = prompt->kind == (uint8_t)BADGE_PROMPT_QUESTION;
+            bool uptime = prompt->kind == (uint8_t)BADGE_PROMPT_UPTIME;
 
             lv_obj_remove_flag(s_alert_cards[i], LV_OBJ_FLAG_HIDDEN);
             set_text(s_alert_kinds[i], badge_prompt_kind_label(prompt->kind));
-            set_color(s_alert_kinds[i], question ? COL_BLUE : COL_YELLOW);
+            set_color(s_alert_kinds[i], uptime ? COL_RED : (question ? COL_BLUE : COL_YELLOW));
             set_text(s_alert_titles[i], prompt->title[0] != '\0' ? prompt->title : prompt->id);
-            (void)snprintf(buffer, sizeof(buffer), "session %s",
-                           prompt->session_id[0] != '\0' ? prompt->session_id : "-");
+            if (uptime) {
+                (void)snprintf(buffer, sizeof(buffer), "Uptime Kuma monitor");
+            } else {
+                (void)snprintf(buffer, sizeof(buffer), "session %s",
+                               prompt->session_id[0] != '\0' ? prompt->session_id : "-");
+            }
             set_text(s_alert_subs[i], buffer);
         }
     }
@@ -807,6 +839,29 @@ static void refresh_link(const badge_view_t *view)
     set_text(s_link_values[8], "OK long press");
 }
 
+static void refresh_album(const badge_view_t *view)
+{
+    if (s_album_overlay == NULL || s_album_image == NULL) {
+        return;
+    }
+    if (view->album_present && view->album_revision != 0U) {
+        if (s_album_revision != view->album_revision) {
+            lv_image_set_src(s_album_image, (const void *)NULL);
+            lv_image_set_src(s_album_image, BADGE_ALBUM_LVGL_SRC);
+            s_album_revision = view->album_revision;
+        }
+        if (s_album_placeholder != NULL) {
+            lv_obj_add_flag(s_album_placeholder, LV_OBJ_FLAG_HIDDEN);
+        }
+        lv_obj_remove_flag(s_album_image, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_album_image, LV_OBJ_FLAG_HIDDEN);
+        if (s_album_placeholder != NULL) {
+            lv_obj_remove_flag(s_album_placeholder, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
 void badge_ui_refresh(const badge_view_t *view, uint32_t frame)
 {
     int i;
@@ -816,13 +871,21 @@ void badge_ui_refresh(const badge_view_t *view, uint32_t frame)
     }
 
     for (i = 0; i < UI_PAGE_COUNT_BADGE; ++i) {
-        if (i == (int)view->screen) {
+        if (i == (int)view->screen && view->screen != BADGE_SCREEN_ALBUM) {
             lv_obj_remove_flag(s_pages[i], LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(s_pages[i], LV_OBJ_FLAG_HIDDEN);
         }
         if (s_dots[i] != NULL) {
             set_bg(s_dots[i], i == (int)view->screen ? COL_ACCENT : COL_LINE);
+        }
+    }
+    if (s_album_overlay != NULL) {
+        if (view->screen == BADGE_SCREEN_ALBUM) {
+            refresh_album(view);
+            lv_obj_remove_flag(s_album_overlay, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_album_overlay, LV_OBJ_FLAG_HIDDEN);
         }
     }
 

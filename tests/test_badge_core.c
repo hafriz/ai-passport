@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "badge_jpeg.h"
 #include "badge_json.h"
 #include "badge_opencode.h"
 #include "badge_png.h"
@@ -272,7 +273,13 @@ static void test_state_navigation_and_power(void)
     assert(state.screen == BADGE_SCREEN_LINK);
     event.type = BADGE_EVENT_KEY_DOWN;
     badge_state_apply(&state, &event, now, &action);
+    assert(state.screen == BADGE_SCREEN_ALBUM);
+    event.type = BADGE_EVENT_KEY_DOWN;
+    badge_state_apply(&state, &event, now, &action);
     assert(state.screen == BADGE_SCREEN_PROFILE);
+    event.type = BADGE_EVENT_KEY_UP;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.screen == BADGE_SCREEN_ALBUM);
     event.type = BADGE_EVENT_KEY_UP;
     badge_state_apply(&state, &event, now, &action);
     assert(state.screen == BADGE_SCREEN_LINK);
@@ -297,7 +304,7 @@ static void test_state_navigation_and_power(void)
     badge_state_view(&state, now + BADGE_REFRESH_TOAST_MS, &battery, &view);
     assert(!view.refresh_active);
 
-    /* Idle dims, but the display never turns off automatically. */
+    /* Idle dims first; automatic screen-off follows the configured sleep_min. */
     event.type = BADGE_EVENT_TICK;
     badge_state_apply(&state, &event, now + BADGE_DIM_AFTER_MS, &action);
     assert(action.update_backlight);
@@ -352,6 +359,128 @@ static void test_state_navigation_and_power(void)
     assert(state.passkey_visible);
 }
 
+static void test_state_sleep_min_auto_off(void)
+{
+    badge_state_t state;
+    badge_event_t event;
+    badge_action_t action;
+    badge_view_t view;
+    badge_battery_input_t battery = { .available = false, .percent = 0U };
+    const uint64_t base = 10000U;
+
+    /* Default matches the AI Passport app: 15 minutes. */
+    badge_state_init(&state, base);
+    assert(state.sleep_min == BADGE_SLEEP_MIN_DEFAULT);
+    badge_state_set_sleep_min(&state, 1U);
+
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_TICK;
+    badge_state_apply(&state, &event, base + BADGE_DIM_AFTER_MS, &action);
+    assert(action.update_backlight);
+    assert(action.backlight == BADGE_BACKLIGHT_DIM);
+    assert(state.power == BADGE_POWER_DIM);
+
+    action.update_backlight = false;
+    badge_state_apply(&state, &event, base + 59999U, &action);
+    assert(!action.update_backlight);
+    assert(state.power == BADGE_POWER_DIM);
+
+    badge_state_apply(&state, &event, base + 60000U, &action);
+    assert(action.update_backlight);
+    assert(action.backlight == BADGE_BACKLIGHT_OFF);
+    assert(state.power == BADGE_POWER_OFF);
+
+    /* Any key wakes an auto-off screen without changing page. */
+    {
+        badge_screen_t before = state.screen;
+
+        memset(&event, 0, sizeof(event));
+        event.type = BADGE_EVENT_KEY_DOWN;
+        badge_state_apply(&state, &event, base + 60010U, &action);
+        assert(action.update_backlight);
+        assert(action.backlight == BADGE_BACKLIGHT_ON);
+        assert(state.power == BADGE_POWER_ON);
+        assert(state.screen == before);
+    }
+
+    /* sleep_min = 0 disables automatic screen-off; dimming still applies. */
+    badge_state_init(&state, base);
+    badge_state_set_sleep_min(&state, 0U);
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_TICK;
+    badge_state_apply(&state, &event, base + 24U * 3600000U, &action);
+    assert(action.update_backlight);
+    assert(action.backlight == BADGE_BACKLIGHT_DIM);
+    assert(state.power == BADGE_POWER_DIM);
+    badge_state_view(&state, base + 24U * 3600000U, &battery, &view);
+    assert(view.power == BADGE_POWER_DIM);
+
+    /* A longer configured timeout keeps the dimmed screen on until it elapses. */
+    badge_state_init(&state, base);
+    badge_state_set_sleep_min(&state, 30U);
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_TICK;
+    badge_state_apply(&state, &event, base + 29U * 60000U, &action);
+    assert(state.power == BADGE_POWER_DIM);
+    badge_state_apply(&state, &event, base + 30U * 60000U, &action);
+    assert(action.update_backlight);
+    assert(action.backlight == BADGE_BACKLIGHT_OFF);
+    assert(state.power == BADGE_POWER_OFF);
+}
+
+static void test_state_album_event(void)
+{
+    badge_state_t state;
+    badge_event_t event;
+    badge_action_t action;
+
+    badge_state_init(&state, 1000U);
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_KEY_OK_LONG;
+    badge_state_apply(&state, &event, 1000U, &action);
+    assert(state.power == BADGE_POWER_OFF);
+
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_ALBUM;
+    badge_state_apply(&state, &event, 2000U, &action);
+    assert(state.screen == BADGE_SCREEN_ALBUM);
+    assert(action.update_backlight && action.backlight == BADGE_BACKLIGHT_ON);
+    assert(state.power == BADGE_POWER_ON);
+}
+
+static void test_jpeg_album_header_check(void)
+{
+    static const uint8_t valid[] = {
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01, 0x01,
+        0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+        0xFF, 0xC0, 0x00, 0x11, 0x08, 0x01, 0x40, 0x00, 0xF0, 0x03,
+        0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+        0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00,
+    };
+    uint8_t bad[sizeof(valid)];
+
+    assert(badge_jpeg_check_album(valid, sizeof(valid)));
+    assert(!badge_jpeg_check_album(valid, 5U));
+    assert(!badge_jpeg_check_album(NULL, 0U));
+
+    memcpy(bad, valid, sizeof(bad));
+    bad[24] = 0x02U; /* progressive SOF2 */
+    assert(!badge_jpeg_check_album(bad, sizeof(bad)));
+
+    memcpy(bad, valid, sizeof(bad));
+    bad[26] = 0x00U; /* height 256 instead of 320 */
+    assert(!badge_jpeg_check_album(bad, sizeof(bad)));
+
+    memcpy(bad, valid, sizeof(bad));
+    bad[28] = 0x00U; /* width 240 -> alter */
+    bad[29] = 0x00U;
+    assert(!badge_jpeg_check_album(bad, sizeof(bad)));
+
+    memcpy(bad, valid, sizeof(bad));
+    bad[4] = 0x7FU; /* wrong marker after SOI */
+    assert(!badge_jpeg_check_album(bad, sizeof(bad)));
+}
+
 static void test_state_format_helpers(void)
 {
     char buffer[32];
@@ -392,6 +521,7 @@ static void test_state_format_helpers(void)
     assert(strcmp(badge_session_state_label(BADGE_SESSION_IDLE), "IDLE") == 0);
     assert(strcmp(badge_prompt_kind_label(BADGE_PROMPT_QUESTION), "QUESTION") == 0);
     assert(strcmp(badge_prompt_kind_label(BADGE_PROMPT_PERMISSION), "PERMISSION") == 0);
+    assert(strcmp(badge_prompt_kind_label(BADGE_PROMPT_UPTIME), "UPTIME") == 0);
     assert(strcmp(badge_link_label(BADGE_LINK_SECURE), "SECURE") == 0);
     assert(strcmp(badge_link_label(BADGE_LINK_ADVERTISING), "ADVERTISING") == 0);
 }
@@ -770,7 +900,13 @@ static void test_workcard_config_parse(void)
         "\"email\":\"long.address@example.com\"}";
     static const char json_unknown[] =
         "{\"time\":1700000000,\"img_mode\":\"avatar\",\"volume\":80,"
-        "\"sleep_min\":0,\"nested\":{\"a\":[1,true,null,\"x\"]}}";
+        "\"nested\":{\"a\":[1,true,null,\"x\"]}}";
+    static const char json_sleep[] = "{\"sleep_min\":15}";
+    static const char json_sleep_zero[] = "{\"sleep_min\":0}";
+    static const char json_sleep_string[] = "{\"sleep_min\":\"15\"}";
+    static const char json_sleep_negative[] = "{\"sleep_min\":-1}";
+    static const char json_sleep_float[] = "{\"sleep_min\":1.5}";
+    static const char json_sleep_huge[] = "{\"sleep_min\":4294967296}";
     static const char json_escape[] =
         "{\"name\":\"Trae\",\"nickname\":\"A\\nB\\u00e9\\uD83D\\uDE00\"}";
     static const char json_invalid[] = "{\"nickname\":\"x\",}";
@@ -793,6 +929,30 @@ static void test_workcard_config_parse(void)
     assert(badge_tc_parse_config((const uint8_t *)json_unknown, strlen(json_unknown), &config) ==
            BADGE_TC_STATUS_DONE);
     assert(!badge_tc_config_has_changes(&config));
+
+    assert(badge_tc_parse_config((const uint8_t *)json_sleep, strlen(json_sleep), &config) ==
+           BADGE_TC_STATUS_DONE);
+    assert(config.has_sleep_min && config.sleep_min == 15U);
+    assert(!config.has_name && !config.has_title && !config.has_email);
+    assert(badge_tc_config_has_changes(&config));
+
+    assert(badge_tc_parse_config((const uint8_t *)json_sleep_zero, strlen(json_sleep_zero),
+                                 &config) == BADGE_TC_STATUS_DONE);
+    assert(config.has_sleep_min && config.sleep_min == 0U);
+    assert(badge_tc_config_has_changes(&config));
+
+    assert(badge_tc_parse_config((const uint8_t *)json_sleep_string,
+                                 strlen(json_sleep_string), &config) ==
+           BADGE_TC_STATUS_PARSE);
+    assert(badge_tc_parse_config((const uint8_t *)json_sleep_negative,
+                                 strlen(json_sleep_negative), &config) ==
+           BADGE_TC_STATUS_PARSE);
+    assert(badge_tc_parse_config((const uint8_t *)json_sleep_float,
+                                 strlen(json_sleep_float), &config) ==
+           BADGE_TC_STATUS_PARSE);
+    assert(badge_tc_parse_config((const uint8_t *)json_sleep_huge,
+                                 strlen(json_sleep_huge), &config) ==
+           BADGE_TC_STATUS_TOO_LONG);
 
     assert(badge_tc_parse_config((const uint8_t *)json_escape, strlen(json_escape), &config) ==
            BADGE_TC_STATUS_DONE);
@@ -1170,11 +1330,14 @@ int main(void)
     test_state_link_and_passkey();
     test_state_snapshot_and_staleness();
     test_state_navigation_and_power();
+    test_state_sleep_min_auto_off();
+    test_state_album_event();
     test_state_format_helpers();
     test_state_profile_update();
     test_state_net_gating();
     test_sprite_surface_and_moods();
     test_png_avatar_decode();
+    test_jpeg_album_header_check();
     test_workcard_frame_parser();
     test_workcard_config_parse();
     test_workcard_image_stream();
