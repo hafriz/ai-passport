@@ -12,6 +12,7 @@
 #define ALBUM_HEADER_PROBE_BYTES 2048U
 
 static const char *const TAG = "badge_album";
+static uint8_t s_header_probe[ALBUM_HEADER_PROBE_BYTES];
 static FILE *s_stream;
 static size_t s_expected;
 static size_t s_written;
@@ -105,7 +106,6 @@ bool badge_album_stream_write(const uint8_t *data, size_t length)
 uint8_t badge_album_stream_finish(void)
 {
     FILE *file = s_stream;
-    uint8_t header[ALBUM_HEADER_PROBE_BYTES];
     size_t header_length;
 
     if (file == NULL) {
@@ -124,9 +124,9 @@ uint8_t badge_album_stream_finish(void)
     if (file == NULL) {
         return BADGE_TC_STATUS_STORAGE;
     }
-    header_length = fread(header, 1U, sizeof(header), file);
+    header_length = fread(s_header_probe, 1U, sizeof(s_header_probe), file);
     fclose(file);
-    if (!badge_jpeg_check_album(header, header_length)) {
+    if (!badge_jpeg_check_album(s_header_probe, header_length)) {
         ESP_LOGW(TAG, "album JPEG is not 240x320 baseline");
         (void)remove(BADGE_ALBUM_TMP_PATH);
         return BADGE_TC_STATUS_DECODE;
