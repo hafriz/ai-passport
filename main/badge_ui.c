@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_log.h"
+
 #include "badge_album.h"
 #include "badge_png.h"
 #include "badge_sprite.h"
@@ -85,6 +87,8 @@ static lv_obj_t *s_album_placeholder;
 static uint32_t s_album_revision;
 static lv_obj_t *s_pair_overlay;
 static lv_obj_t *s_pair_code;
+
+static const char *const UI_TAG = "badge_ui";
 
 static LV_ATTRIBUTE_MEM_ALIGN uint8_t s_sprite_buffer[
     LV_DRAW_BUF_SIZE(BADGE_SPRITE_CANVAS_W, BADGE_SPRITE_CANVAS_H, LV_COLOR_FORMAT_I4)];
@@ -858,9 +862,23 @@ static void refresh_album(const badge_view_t *view)
     }
     if (view->album_present && view->album_revision != 0U) {
         if (s_album_revision != view->album_revision) {
+            lv_image_header_t header;
+            lv_result_t info = lv_image_decoder_get_info(BADGE_ALBUM_LVGL_SRC, &header);
+
+            s_album_revision = view->album_revision;
+            if (info != LV_RESULT_OK) {
+                ESP_LOGW(UI_TAG, "album image info failed for %s", BADGE_ALBUM_LVGL_SRC);
+                lv_obj_add_flag(s_album_image, LV_OBJ_FLAG_HIDDEN);
+                if (s_album_placeholder != NULL) {
+                    set_text(s_album_placeholder, "ALBUM DECODE ERROR");
+                    lv_obj_remove_flag(s_album_placeholder, LV_OBJ_FLAG_HIDDEN);
+                }
+                return;
+            }
+            ESP_LOGI(UI_TAG, "album image %ux%u cf=%u stride=%u", (unsigned)header.w,
+                     (unsigned)header.h, (unsigned)header.cf, (unsigned)header.stride);
             lv_image_set_src(s_album_image, (const void *)NULL);
             lv_image_set_src(s_album_image, BADGE_ALBUM_LVGL_SRC);
-            s_album_revision = view->album_revision;
         }
         if (s_album_placeholder != NULL) {
             lv_obj_add_flag(s_album_placeholder, LV_OBJ_FLAG_HIDDEN);

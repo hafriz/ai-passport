@@ -44,9 +44,16 @@ void badge_album_init(void)
     (void)remove(BADGE_ALBUM_TMP_PATH);
     file = fopen(BADGE_ALBUM_PATH, "rb");
     if (file != NULL) {
+        long size;
+
+        (void)fseek(file, 0, SEEK_END);
+        size = ftell(file);
         fclose(file);
         s_available = true;
         s_revision = 1U;
+        ESP_LOGI(TAG, "album file ready (%ld bytes)", size);
+    } else {
+        ESP_LOGI(TAG, "album FS mounted, no album file yet");
     }
 }
 
@@ -127,10 +134,12 @@ uint8_t badge_album_stream_finish(void)
     header_length = fread(s_header_probe, 1U, sizeof(s_header_probe), file);
     fclose(file);
     if (!badge_jpeg_check_album(s_header_probe, header_length)) {
-        ESP_LOGW(TAG, "album JPEG is not 240x320 baseline");
+        ESP_LOGW(TAG, "album JPEG is not 240x320 baseline (%u header bytes)",
+                 (unsigned)header_length);
         (void)remove(BADGE_ALBUM_TMP_PATH);
         return BADGE_TC_STATUS_DECODE;
     }
+    ESP_LOGI(TAG, "album JPEG stored (%u bytes)", (unsigned)s_expected);
     return BADGE_TC_STATUS_DONE;
 }
 
@@ -144,6 +153,7 @@ uint8_t badge_album_commit(void)
             return BADGE_TC_STATUS_STORAGE;
         }
     }
+    ESP_LOGI(TAG, "album committed as %s", BADGE_ALBUM_PATH);
     s_available = true;
     ++s_revision;
     if (s_revision == 0U) {
