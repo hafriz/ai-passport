@@ -18,7 +18,7 @@ Minimal Android app for the FoloToy AI Passport OpenCode badge.
 5. Optional: tap **Start bridge** to push live OpenCode status from phone over BLE and run the Uptime Kuma checks. Allow notifications so the running notification is visible, and tap **Allow background (battery optimization)** if your phone aggressively kills background apps. The bridge keeps running after you leave the app; stop it from the button or the notification's **Stop** action. Not needed if badge Wi-Fi config works.
 
 ## Build
-Create/signing uses `keystore/keystore.properties` (not committed) and the local keystore; see `keystore/README.md`. Build with `./gradlew :app:assembleRelease`. Keep the same keystore and `applicationId` for every upgrade so Android installs over the existing app without uninstalling.
+Create/signing uses `keystore/keystore.properties` (not committed) and the local keystore; see `keystore/README.md`. GitHub Actions builds the signed APK from repository secrets; see [`docs/development/ci/CI-android-bridge.md`](../docs/development/ci/CI-android-bridge.md). Build with `./gradlew :app:assembleRelease`. Keep the same keystore and `applicationId` for every upgrade so Android installs over the existing app without uninstalling.
 
 ## Notes
 - OpenCode server must listen on LAN (not only `127.0.0.1`) and firewall must allow port 4096.

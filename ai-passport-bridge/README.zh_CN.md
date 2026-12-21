@@ -18,7 +18,7 @@ FoloToy AI Passport OpenCode 徽章的极简 Android 应用。
 5. 可选：点击 **Start bridge** 通过 BLE 从手机推送实时 OpenCode 状态并运行 Uptime Kuma 检查。请允许通知权限，以便显示运行通知；如果手机仍会清理后台应用，请点击 **Allow background (battery optimization)**。离开应用后桥接会继续运行；可点击按钮或通知里的 **Stop** 停止。如果徽章 Wi-Fi 配置可用则不需要。
 
 ## 构建
-签名使用 `keystore/keystore.properties`（不提交）和本地 keystore；参见 `keystore/README.zh_CN.md`。使用 `./gradlew :app:assembleRelease` 构建。每次升级都使用相同的 keystore 和 `applicationId`，这样 Android 可以直接覆盖安装而无需卸载。
+签名使用 `keystore/keystore.properties`（不提交）和本地 keystore；参见 `keystore/README.zh_CN.md`。GitHub Actions 使用仓库 secrets 构建已签名的 APK；参见 [`docs/development/ci/CI-android-bridge.zh_CN.md`](../docs/development/ci/CI-android-bridge.zh_CN.md)。使用 `./gradlew :app:assembleRelease` 构建。每次升级都使用相同的 keystore 和 `applicationId`，这样 Android 可以直接覆盖安装而无需卸载。
 
 ## 说明
 - OpenCode 服务器必须监听局域网地址（不能仅 `127.0.0.1`），并且防火墙需允许 4096 端口。

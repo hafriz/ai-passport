@@ -25,6 +25,7 @@ This directory contains AI Passport engineering rules and reusable workflows, gr
 
 - [CI-validation.md](ci/CI-validation.md): pull-request and main-branch checks.
 - [CI-build-and-release.md](ci/CI-build-and-release.md): tagged firmware builds and releases.
+- [CI-android-bridge.md](ci/CI-android-bridge.md): signed Android bridge APK builds from repository secrets.
 - [CI-sync-main.md](ci/CI-sync-main.md): upstream synchronization for forks.
 
 ## Release
