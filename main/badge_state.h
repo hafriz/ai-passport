@@ -13,6 +13,8 @@
 #define BADGE_DIM_AFTER_MS 15000ULL
 #define BADGE_REFRESH_TOAST_MS 1500ULL
 #define BADGE_PASSKEY_TIMEOUT_MS 90000ULL
+/* UMT / Malaysia local time (UTC+8) for the header clock. */
+#define BADGE_CLOCK_TZ_OFFSET_SECONDS (8U * 3600U)
 
 #define BADGE_BACKLIGHT_ON 100U
 #define BADGE_BACKLIGHT_DIM 15U
@@ -104,6 +106,9 @@ typedef struct {
     badge_profile_text_t profile;
     uint8_t net_state;
     uint32_t sleep_min;
+    bool clock_valid;
+    uint32_t clock_epoch;
+    uint64_t clock_ms;
 } badge_state_t;
 
 typedef struct {
@@ -145,6 +150,8 @@ typedef struct {
     uint32_t avatar_revision;
     bool album_present;
     uint32_t album_revision;
+    bool clock_valid;
+    uint32_t clock_local_epoch;
     uint8_t net_state;
 } badge_view_t;
 
@@ -152,6 +159,8 @@ void badge_state_init(badge_state_t *state, uint64_t now_ms);
 void badge_state_set_ble_ready(badge_state_t *state, bool ready);
 /* Auto screen-off time in minutes; 0 disables automatic screen-off. */
 void badge_state_set_sleep_min(badge_state_t *state, uint32_t minutes);
+/* Sets the wall clock (UTC epoch seconds) from the app or bridge snapshot. */
+void badge_state_set_clock(badge_state_t *state, uint32_t epoch_seconds, uint64_t now_ms);
 void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_t now_ms,
                        badge_action_t *action);
 void badge_state_view(const badge_state_t *state, uint64_t now_ms,
@@ -160,6 +169,8 @@ void badge_state_view(const badge_state_t *state, uint64_t now_ms,
 uint8_t badge_battery_bucket_for(uint8_t percent);
 void badge_format_age(uint32_t age_s, char *buffer, size_t capacity);
 void badge_format_tokens(uint32_t tokens, char *buffer, size_t capacity);
+/* Formats a UTC epoch as "DD/MM HH:MM" (caller adds the local timezone). */
+void badge_format_clock(uint32_t epoch_seconds, char *buffer, size_t capacity);
 const char *badge_overall_label(uint8_t overall);
 const char *badge_session_state_label(uint8_t state);
 const char *badge_prompt_kind_label(uint8_t kind);

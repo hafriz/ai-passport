@@ -315,6 +315,7 @@ static void app_task(void *arg)
     (void)arg;
     badge_state_init(&state, now_ms);
     badge_state_set_sleep_min(&state, badge_profile_sleep_min());
+    badge_state_set_clock(&state, badge_profile_epoch(), now_ms);
     {
         badge_event_t profile;
 
@@ -389,6 +390,9 @@ static void app_task(void *arg)
                     status = badge_profile_apply_config(&config);
                     if (status == BADGE_TC_STATUS_DONE) {
                         badge_state_set_sleep_min(&state, badge_profile_sleep_min());
+                        if (config.has_time) {
+                            badge_state_set_clock(&state, config.time_epoch, now_ms);
+                        }
                         queue_profile_event(&state, now_ms);
                         dirty = true;
                     }
@@ -412,6 +416,8 @@ static void app_task(void *arg)
                 if (status == BADGE_TC_STATUS_DONE) {
                     queue_profile_event(&state, now_ms);
                     dirty = true;
+                } else {
+                    badge_profile_avatar_reload();
                 }
                 if (badge_ble_workcard_reply(control.data.tc_image.generation,
                                              control.data.tc_image.type,

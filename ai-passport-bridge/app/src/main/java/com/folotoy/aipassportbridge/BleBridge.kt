@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
 import kotlinx.coroutines.CompletableDeferred
@@ -165,8 +166,13 @@ class BleBridge(
         val found = CompletableDeferred<BluetoothDevice>()
         val cb = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val name = result.device.name ?: result.scanRecord?.deviceName ?: ""
-                if (name.startsWith(prefix) && !found.isCompleted) {
+                val record = result.scanRecord
+                val name = result.device.name ?: record?.deviceName ?: ""
+                val uuids = record?.serviceUuids?.map { it.uuid }
+                val matchesService = uuids != null &&
+                    (uuids.contains(NUS_SERVICE) ||
+                        uuids.contains(java.util.UUID.fromString("54524145-4341-5244-0000-000000000000")))
+                if ((name.startsWith(prefix) || matchesService) && !found.isCompleted) {
                     found.complete(result.device)
                 }
             }
@@ -175,7 +181,10 @@ class BleBridge(
             }
         }
         onLog("Scanning for $prefix* (pair badge in Android Bluetooth first if needed)...")
-        scanner.startScan(cb)
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .build()
+        scanner.startScan(null, settings, cb)
         return try {
             withTimeout(12000) { found.await() }
         } finally {

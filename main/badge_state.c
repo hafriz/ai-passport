@@ -63,6 +63,16 @@ void badge_state_set_sleep_min(badge_state_t *state, uint32_t minutes)
     }
 }
 
+void badge_state_set_clock(badge_state_t *state, uint32_t epoch_seconds, uint64_t now_ms)
+{
+    if (state == NULL || epoch_seconds == 0U) {
+        return;
+    }
+    state->clock_epoch = epoch_seconds;
+    state->clock_ms = now_ms;
+    state->clock_valid = true;
+}
+
 void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_t now_ms,
                        badge_action_t *action)
 {
@@ -137,6 +147,9 @@ void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_
         state->has_snapshot = true;
         state->snapshot_ms = now_ms;
         state->snapshot_seq = event->data.snapshot.seq;
+        if (event->data.snapshot.host_time > 0U) {
+            badge_state_set_clock(state, event->data.snapshot.host_time, now_ms);
+        }
         if (event->type == BADGE_EVENT_SNAPSHOT && action != NULL) {
             action->send_ack = true;
             action->ack_seq = event->data.snapshot.seq;
@@ -241,6 +254,14 @@ void badge_state_view(const badge_state_t *state, uint64_t now_ms,
     view->ble_connected = state->ble_connected;
     view->ble_secure = state->ble_secure;
     view->net_state = state->net_state;
+    view->clock_valid = state->clock_valid;
+    if (state->clock_valid) {
+        uint32_t elapsed_s = (uint32_t)(elapsed_since(now_ms, state->clock_ms) / 1000ULL);
+
+        view->clock_local_epoch = saturating_add_u32(state->clock_epoch, elapsed_s);
+        view->clock_local_epoch = saturating_add_u32(view->clock_local_epoch,
+                                                     BADGE_CLOCK_TZ_OFFSET_SECONDS);
+    }
     view->profile = state->profile;
     view->profile.name[sizeof(view->profile.name) - 1U] = '\0';
     view->profile.title[sizeof(view->profile.title) - 1U] = '\0';
@@ -341,6 +362,46 @@ void badge_format_tokens(uint32_t tokens, char *buffer, size_t capacity)
         (void)snprintf(buffer, capacity, "%lu.%luB", (unsigned long)(tokens / 1000000000U),
                        (unsigned long)((tokens % 1000000000U) / 100000000U));
     }
+}
+
+void badge_format_clock(uint32_t epoch_seconds, char *buffer, size_t capacity)
+{
+    uint32_t days;
+    uint32_t secs;
+    int64_t z;
+    int64_t era;
+    uint32_t doe;
+    uint32_t yoe;
+    unsigned year;
+    uint32_t doy;
+    uint32_t mp;
+    uint32_t day;
+    uint32_t month;
+    unsigned hour;
+    unsigned minute;
+
+    if (buffer == NULL || capacity == 0U) {
+        return;
+    }
+    days = epoch_seconds / 86400U;
+    secs = epoch_seconds % 86400U;
+    hour = secs / 3600U;
+    minute = (secs % 3600U) / 60U;
+    z = (int64_t)days + 719468;
+    era = (z >= 0 ? z : z - 146096) / 146097;
+    doe = (uint32_t)(z - era * 146097);
+    yoe = (doe - doe / 1460U + doe / 36524U - doe / 146096U) / 365U;
+    year = yoe + (unsigned)era * 400U;
+    doy = doe - (365U * yoe + yoe / 4U - yoe / 100U);
+    mp = (5U * doy + 2U) / 153U;
+    day = doy - (153U * mp + 2U) / 5U + 1U;
+    month = mp < 10U ? mp + 3U : mp - 9U;
+    if (month <= 2U) {
+        ++year;
+    }
+    (void)year;
+    (void)snprintf(buffer, capacity, "%02u/%02u %02u:%02u", (unsigned)day,
+                   (unsigned)month, hour, minute);
 }
 
 const char *badge_overall_label(uint8_t overall)
