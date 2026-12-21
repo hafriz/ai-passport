@@ -24,6 +24,9 @@ or pixel theme are reused.
      id. Display only: approvals and answers stay in OpenCode on the host.
   4. **Link & Info** - host, OpenCode version, BLE link state, Wi-Fi/OpenCode
      state, firmware version, battery, and button controls.
+  5. **Album** - full-screen 240x320 photo pushed from the AI Passport app,
+     rendered by LVGL's streaming TJPGD decoder; a newly pushed photo switches
+     the badge to this screen.
 - Profile and avatar editing from the official FoloToy AI Passport app over the
   TRAECARD BLE service, advertised alongside the OpenCode NUS service so the app
   lists the badge as a Passport. Changes are stored in NVS and survive reboot.
@@ -32,8 +35,13 @@ or pixel theme are reused.
     overrides `intro`.
   - Avatar images are 96x156 8-bit RGB PNGs (the format the app sends). The badge
     centre-crops them to a 96x96 RGB565 picture for the profile badge.
-  - Other config keys sent by the app (`time`, `img_mode`, `sleep_min`, `volume`,
-    ...) are accepted and ignored so the app's sync flow completes normally.
+  - Full-Screen Album images are 240x320 baseline JPEGs (the format the app
+    sends). The badge streams the JPEG into a dedicated SPIFFS `album` partition
+    and displays it full-screen from the file without buffering the frame in RAM.
+  - `sleep_min` from the app's Screen-off & Volume setting is applied and
+    persisted in NVS (default 15 min; 0 disables automatic screen-off).
+  - Other config keys sent by the app (`time`, `img_mode`, `volume`, ...) are
+    accepted and ignored so the app's sync flow completes normally.
 - Battery indicator in the top-right corner, hidden when the optional gauge is not
   detected or returns an invalid value.
 - BLE Nordic UART Service with LE Secure Connections passkey pairing. The passkey is
@@ -47,15 +55,16 @@ or pixel theme are reused.
 - Optional computer bridge (`host/opencode_bridge.py`) for setups without badge
   Wi-Fi: it polls OpenCode and sends the same snapshots over BLE NUS, also read-only
   and never posting approvals or answers.
-- Power friendly backlight policy: full brightness on activity, dim after 15 s;
-  it never turns off automatically. Any button or a pairing request wakes the
-  screen.
+- Power friendly backlight policy: full brightness on activity, dim after 15 s,
+  then screen off after the auto-off minutes set in the AI Passport app
+  (`sleep_min`, default 15 min; 0 disables automatic screen-off). Any button or
+  a pairing request wakes the screen.
 
 ## Controls
 
 | Input | Action |
 | --- | --- |
-| `UP` / `DOWN` click | Cycle Companion -> Sessions -> Alerts -> Link & Info (and back) |
+| `UP` / `DOWN` click | Cycle Profile -> Companion -> Sessions -> Alerts -> Link & Info -> Album (and back) |
 | `OK` click | Wake if sleeping/dimmed, otherwise request an immediate refresh from the bridge |
 | `OK` long press | Wake, or turn the screen off/on (ignored while a passkey prompt is visible) |
 | Any key | Wake a dimmed or off screen without changing page |
@@ -98,11 +107,13 @@ All BLE lines are newline-delimited ASCII JSON and fit in one bounded line buffe
     unsupported keys are ignored. Device replies use `[type][status]`, where
     `0x00` is ACK, `0x01` DONE and `0x10..0x1D` are errors.
   - `type 0x02` IMAGE: streamed as BEGIN `[0x00][u32 LE length]`, DATA
-    `[0x01][<=220 bytes]` and END `[0x02]`. The badge decodes the official 96x156
-    RGB PNG avatar incrementally as DATA arrives (no whole-image buffer; 48 KiB
-    protocol cap), saves the 96x96 RGB565 result to NVS and replies DONE. Streams
-    over 48 KiB return `0x15`; other image formats (for example full-screen JPEG)
-    fail decoding with `0x17`.
+    `[0x01][<=220 bytes]` and END `[0x02]`. PNG data is decoded incrementally as
+    the official 96x156 RGB avatar (no whole-image buffer; 48 KiB protocol cap),
+    saved as 96x96 RGB565 to NVS and acknowledged with DONE. JPEG data is
+    streamed to the album SPIFFS partition, validated as 240x320 baseline JPEG,
+    committed as `/album/fullscreen.jpg` and shown full-screen on the Album
+    screen. Streams over 48 KiB return `0x15`; unsupported/corrupt images return
+    `0x17`.
   - `type 0x03` SCORE (boot music) and `type 0x07` CONTROL are not supported and
     return `0x18`.
 - IDENTITY returns 72 bytes: version 1, provisioned bit 0, 12-hex serial derived
@@ -208,15 +219,16 @@ explicitly authorized step; the build itself does not program a device.
 Host tests cover OpenCode snapshot protocol parsing/formatting, state/power/navigation
 logic, Wi-Fi/OpenCode state gating, pixel sprite surface layout, TRAECARD frame
 reassembly, config JSON limits, image streaming and identity encoding, PNG avatar
-decoding/unfiltering/CRC checks, profile state updates, badge-direct OpenCode JSON
+decoding/unfiltering/CRC checks, JPEG album header validation, profile state updates, badge-direct OpenCode JSON
 mapping/HTTP-date/auth parsing, the BLE configuration script, and bridge snapshot
 mapping/auth/chunking with a local mock OpenCode server.
 
 ## Hardware notes
 
-- ESP32-C3 with 8 MB Flash and no PSRAM. The minimal partition table keeps NVS,
-  PHY data and one factory application, with NVS enlarged to 0x37000 bytes so the
-  stored profile strings, avatar blob and BLE bonds fit; factory starts at 0x50000.
+- ESP32-C3 with 8 MB Flash and no PSRAM. The partition table keeps NVS (enlarged
+  to 0x37000 bytes for profile strings, avatar blob and BLE bonds), PHY data, an
+  `album` SPIFFS partition (0x41000..0x80000) for the full-screen JPEG, and one
+  factory application starting at 0x80000.
 - Display: ST7789P3 240x320 over SPI, backlight on GPIO21 via LEDC.
 - Buttons: three keys on a shared ADC pin, handled by the BSP button service.
 - Optional battery gauge: CW2017 on the shared I2C bus; missing hardware degrades to
@@ -235,9 +247,11 @@ mapping/auth/chunking with a local mock OpenCode server.
 - Message-level metadata is best-effort because OpenCode message payload shapes vary
   between versions; sessions still appear from `/session` when message parsing is
   unavailable.
-- TRAECARD support covers profile text and the avatar picture. Full-screen JPEG
-  pictures, boot music, device control/installer mode, volume and sleep settings are
-  acknowledged/ignored or rejected as described above. Built-in TRAE avatar names
+- TRAECARD support covers profile text, the avatar picture, the full-screen
+  album JPEG and the `sleep_min` auto screen-off setting. Album images must be
+  240x320 8-bit baseline JPEGs as sent by the official app. Boot music, device
+  control/installer mode, volume and other sleep settings are acknowledged/ignored
+  or rejected as described above. Built-in TRAE avatar names
   are not available on this badge.
 - The official app's `intro` field is limited to 15 characters, so a full email
   address fits only through the extended `email` config key; `intro` text is shown

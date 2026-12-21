@@ -24,6 +24,7 @@
 #include "bsp_i2c.h"
 #include "lvgl.h"
 
+#include "badge_album.h"
 #include "badge_ble.h"
 #include "badge_net.h"
 #include "badge_png.h"
@@ -54,6 +55,7 @@ typedef enum {
     CONTROL_SNAPSHOT,
     CONTROL_TC_CONFIG,
     CONTROL_TC_IMAGE,
+    CONTROL_TC_ALBUM,
     CONTROL_TC_STATUS,
     CONTROL_BLE_CONFIG,
     CONTROL_NET_EVENT,
@@ -86,6 +88,11 @@ typedef struct {
             uint8_t status;
             uint32_t generation;
         } tc_status;
+        struct {
+            uint8_t type;
+            uint8_t status;
+            uint32_t generation;
+        } tc_album;
         badge_netcfg_t netcfg;
         struct {
             uint8_t state;
@@ -192,6 +199,12 @@ static void on_ble_event(const badge_ble_event_t *event, void *context)
         control.data.tc_image.type = event->data.tc_image.type;
         control.data.tc_image.generation = event->data.tc_image.connection_generation;
         break;
+    case BADGE_BLE_EVENT_TC_ALBUM:
+        control.type = CONTROL_TC_ALBUM;
+        control.data.tc_album.type = event->data.tc_album.type;
+        control.data.tc_album.status = event->data.tc_album.status;
+        control.data.tc_album.generation = event->data.tc_album.connection_generation;
+        break;
     case BADGE_BLE_EVENT_TC_STATUS:
         control.type = CONTROL_TC_STATUS;
         control.data.tc_status.type = event->data.tc_status.type;
@@ -273,6 +286,8 @@ static void render_ui(const badge_state_t *state, const badge_battery_input_t *b
     view.avatar_pixels = badge_profile_avatar_pixels();
     view.avatar_present = badge_profile_avatar_present();
     view.avatar_revision = badge_profile_avatar_revision();
+    view.album_present = badge_album_available();
+    view.album_revision = badge_album_revision();
     badge_ui_refresh(&view, (uint32_t)(now_ms / BADGE_UI_TICK_MS));
     bsp_lvgl_unlock();
 }
@@ -299,6 +314,7 @@ static void app_task(void *arg)
 
     (void)arg;
     badge_state_init(&state, now_ms);
+    badge_state_set_sleep_min(&state, badge_profile_sleep_min());
     {
         badge_event_t profile;
 
@@ -372,6 +388,7 @@ static void app_task(void *arg)
                     badge_tc_config_has_changes(&config)) {
                     status = badge_profile_apply_config(&config);
                     if (status == BADGE_TC_STATUS_DONE) {
+                        badge_state_set_sleep_min(&state, badge_profile_sleep_min());
                         queue_profile_event(&state, now_ms);
                         dirty = true;
                     }
@@ -400,6 +417,36 @@ static void app_task(void *arg)
                                              control.data.tc_image.type,
                                              status) != ESP_OK) {
                     ESP_LOGD(TAG, "workcard image reply not sent");
+                }
+                break;
+            }
+            case CONTROL_TC_ALBUM: {
+                uint8_t status = control.data.tc_album.status;
+
+                if (status == BADGE_TC_STATUS_DONE) {
+                    if (bsp_lvgl_lock(1000)) {
+                        status = badge_album_commit();
+                        bsp_lvgl_unlock();
+                    } else {
+                        status = BADGE_TC_STATUS_BUSY;
+                    }
+                    if (status == BADGE_TC_STATUS_DONE) {
+                        badge_event_t album_event;
+
+                        memset(&album_event, 0, sizeof(album_event));
+                        album_event.type = BADGE_EVENT_ALBUM;
+                        apply_state_event(&state, &album_event, now_ms);
+                        dirty = true;
+                    } else {
+                        badge_album_abort_stream();
+                    }
+                } else {
+                    badge_album_abort_stream();
+                }
+                if (badge_ble_workcard_reply(control.data.tc_album.generation,
+                                             control.data.tc_album.type,
+                                             status) != ESP_OK) {
+                    ESP_LOGD(TAG, "workcard album reply not sent");
                 }
                 break;
             }
@@ -512,6 +559,7 @@ void app_main(void)
     }
     badge_profile_init();
     badge_settings_init();
+    badge_album_init();
 
     (void)bsp_i2c_init();
     if (bsp_display_init() != ESP_OK || bsp_lvgl_init() == NULL) {

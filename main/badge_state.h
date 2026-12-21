@@ -24,6 +24,7 @@ typedef enum {
     BADGE_SCREEN_SESSIONS,
     BADGE_SCREEN_ALERTS,
     BADGE_SCREEN_LINK,
+    BADGE_SCREEN_ALBUM,
     BADGE_SCREEN_COUNT,
 } badge_screen_t;
 
@@ -60,6 +61,7 @@ typedef enum {
     BADGE_EVENT_BLE_SECURE,
     BADGE_EVENT_BLE_UNSECURE,
     BADGE_EVENT_PROFILE,
+    BADGE_EVENT_ALBUM,
     BADGE_EVENT_NET_STATE,
     BADGE_EVENT_SNAPSHOT_LOCAL,
 } badge_event_type_t;
@@ -101,6 +103,7 @@ typedef struct {
     uint64_t refresh_until_ms;
     badge_profile_text_t profile;
     uint8_t net_state;
+    uint32_t sleep_min;
 } badge_state_t;
 
 typedef struct {
@@ -140,11 +143,15 @@ typedef struct {
     const uint16_t *avatar_pixels;
     bool avatar_present;
     uint32_t avatar_revision;
+    bool album_present;
+    uint32_t album_revision;
     uint8_t net_state;
 } badge_view_t;
 
 void badge_state_init(badge_state_t *state, uint64_t now_ms);
 void badge_state_set_ble_ready(badge_state_t *state, bool ready);
+/* Auto screen-off time in minutes; 0 disables automatic screen-off. */
+void badge_state_set_sleep_min(badge_state_t *state, uint32_t minutes);
 void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_t now_ms,
                        badge_action_t *action);
 void badge_state_view(const badge_state_t *state, uint64_t now_ms,

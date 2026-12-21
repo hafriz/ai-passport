@@ -28,6 +28,7 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
+#include "badge_album.h"
 #include "badge_line.h"
 #include "badge_png.h"
 #include "badge_ble_store.h"
@@ -174,6 +175,14 @@ static uint8_t s_own_addr_type;
 static badge_tc_frame_parser_t s_tc_parser;
 static badge_tc_image_stream_t s_tc_image_stream;
 static badge_png_stream_t s_tc_png_stream;
+typedef enum {
+    BADGE_TC_IMAGE_UNKNOWN = 0,
+    BADGE_TC_IMAGE_PNG_AVATAR,
+    BADGE_TC_IMAGE_JPEG_ALBUM,
+} badge_tc_image_kind_t;
+static badge_tc_image_kind_t s_tc_image_kind;
+static uint8_t s_tc_image_probe[4];
+static size_t s_tc_image_probe_len;
 static uint16_t *s_tc_avatar_stage;
 static uint8_t s_tc_identity[BADGE_TC_IDENTITY_LENGTH];
 static struct ble_npl_event s_delete_bonds_event;
@@ -490,10 +499,64 @@ static void badge_tc_emit_status(uint32_t generation, uint8_t type, uint8_t stat
     badge_emit(&event);
 }
 
-static bool badge_tc_png_data(void *context, const uint8_t *data, size_t length)
+static void badge_tc_image_reset(bool abort_album)
+{
+    badge_tc_image_stream_reset(&s_tc_image_stream);
+    if (abort_album) {
+        badge_album_abort_stream();
+    }
+    s_tc_image_kind = BADGE_TC_IMAGE_UNKNOWN;
+    s_tc_image_probe_len = 0U;
+}
+
+static bool badge_tc_image_data(void *context, const uint8_t *data, size_t length)
 {
     (void)context;
-    return badge_png_stream_feed(&s_tc_png_stream, data, length);
+
+    if (s_tc_image_kind == BADGE_TC_IMAGE_UNKNOWN) {
+        size_t offset = 0U;
+
+        while (s_tc_image_probe_len < sizeof(s_tc_image_probe) && offset < length) {
+            s_tc_image_probe[s_tc_image_probe_len++] = data[offset++];
+        }
+        if (s_tc_image_probe_len >= 2U && s_tc_image_probe[0] == 0xFFU &&
+            s_tc_image_probe[1] == 0xD8U) {
+            if (!badge_album_stream_begin(s_tc_image_stream.expected) ||
+                !badge_album_stream_write(s_tc_image_probe, s_tc_image_probe_len)) {
+                return false;
+            }
+            s_tc_image_kind = BADGE_TC_IMAGE_JPEG_ALBUM;
+        } else if (s_tc_image_probe_len >= 4U) {
+            if (s_tc_image_probe[0] != 0x89U || s_tc_image_probe[1] != 0x50U ||
+                s_tc_image_probe[2] != 0x4EU || s_tc_image_probe[3] != 0x47U ||
+                s_tc_avatar_stage == NULL) {
+                return false;
+            }
+            badge_png_stream_init(&s_tc_png_stream, s_tc_avatar_stage);
+            if (!badge_png_stream_feed(&s_tc_png_stream, s_tc_image_probe,
+                                       s_tc_image_probe_len)) {
+                return false;
+            }
+            s_tc_image_kind = BADGE_TC_IMAGE_PNG_AVATAR;
+        } else {
+            return true;
+        }
+        s_tc_image_probe_len = 0U;
+        if (offset < length) {
+            if (s_tc_image_kind == BADGE_TC_IMAGE_JPEG_ALBUM) {
+                return badge_album_stream_write(data + offset, length - offset);
+            }
+            return badge_png_stream_feed(&s_tc_png_stream, data + offset, length - offset);
+        }
+        return true;
+    }
+    if (s_tc_image_kind == BADGE_TC_IMAGE_JPEG_ALBUM) {
+        return badge_album_stream_write(data, length);
+    }
+    if (s_tc_image_kind == BADGE_TC_IMAGE_PNG_AVATAR) {
+        return badge_png_stream_feed(&s_tc_png_stream, data, length);
+    }
+    return false;
 }
 
 static void badge_tc_on_frame(void *context, uint8_t type, const uint8_t *payload,
@@ -531,14 +594,46 @@ static void badge_tc_on_frame(void *context, uint8_t type, const uint8_t *payloa
                 s_tc_avatar_stage = malloc(BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE *
                                            sizeof(uint16_t));
             }
-            badge_png_stream_init(&s_tc_png_stream, s_tc_avatar_stage);
+            s_tc_image_kind = BADGE_TC_IMAGE_UNKNOWN;
+            s_tc_image_probe_len = 0U;
         }
         result = badge_tc_image_stream_feed(&s_tc_image_stream, payload, length, &status);
         if (result == BADGE_TC_STREAM_DONE) {
-            if (s_tc_avatar_stage == NULL || !badge_png_stream_finish(&s_tc_png_stream)) {
+            if (s_tc_image_kind == BADGE_TC_IMAGE_JPEG_ALBUM) {
+                uint8_t album_status = badge_album_stream_finish();
+
+                s_tc_image_kind = BADGE_TC_IMAGE_UNKNOWN;
+                s_tc_image_probe_len = 0U;
+                if (album_status != BADGE_TC_STATUS_DONE) {
+                    badge_tc_emit_status(feed->generation, type, album_status);
+                    break;
+                }
+                {
+                    const badge_ble_event_t event = {
+                        .type = BADGE_BLE_EVENT_TC_ALBUM,
+                        .data.tc_album = {
+                            .type = type,
+                            .status = album_status,
+                            .connection_generation = feed->generation,
+                        },
+                    };
+                    xSemaphoreTake(s_ble.mutex, portMAX_DELAY);
+                    s_ble.tc_pending_reply = true;
+                    xSemaphoreGive(s_ble.mutex);
+                    badge_emit(&event);
+                }
+                break;
+            }
+            if (s_tc_image_kind != BADGE_TC_IMAGE_PNG_AVATAR ||
+                s_tc_avatar_stage == NULL || !badge_png_stream_finish(&s_tc_png_stream)) {
+                s_tc_image_kind = BADGE_TC_IMAGE_UNKNOWN;
+                s_tc_image_probe_len = 0U;
+                badge_album_abort_stream();
                 badge_tc_emit_status(feed->generation, type, BADGE_TC_STATUS_DECODE);
                 break;
             }
+            s_tc_image_kind = BADGE_TC_IMAGE_UNKNOWN;
+            s_tc_image_probe_len = 0U;
             {
                 const badge_ble_event_t event = {
                     .type = BADGE_BLE_EVENT_TC_IMAGE,
@@ -555,6 +650,9 @@ static void badge_tc_on_frame(void *context, uint8_t type, const uint8_t *payloa
                 badge_emit(&event);
             }
         } else if (result == BADGE_TC_STREAM_ERROR) {
+            s_tc_image_kind = BADGE_TC_IMAGE_UNKNOWN;
+            s_tc_image_probe_len = 0U;
+            badge_album_abort_stream();
             badge_tc_emit_status(feed->generation, type, status);
         }
         break;
@@ -571,7 +669,7 @@ static void badge_tc_on_error(void *context, uint8_t type, uint8_t status)
 {
     const badge_tc_feed_context_t *feed = context;
 
-    badge_tc_image_stream_reset(&s_tc_image_stream);
+    badge_tc_image_reset(true);
     badge_tc_emit_status(feed->generation, type, status);
 }
 
@@ -1194,7 +1292,7 @@ static void badge_on_disconnect(uint16_t conn_handle, int reason)
         s_ble.tc_pending_reply = false;
         badge_line_init(&s_ble.rx);
         badge_tc_frame_parser_init(&s_tc_parser);
-        badge_tc_image_stream_reset(&s_tc_image_stream);
+        badge_tc_image_reset(true);
         emit_disconnect = true;
         ++s_ble.advertising_epoch;
     }
@@ -1266,7 +1364,7 @@ static int badge_gap_event(struct ble_gap_event *event, void *context)
         s_ble.tc_pending_reply = false;
         badge_line_init(&s_ble.rx);
         badge_tc_frame_parser_init(&s_tc_parser);
-        badge_tc_image_stream_reset(&s_tc_image_stream);
+        badge_tc_image_reset(true);
         xSemaphoreGive(s_ble.mutex);
 
         {
@@ -1464,7 +1562,7 @@ static void badge_on_reset(int reason)
     s_ble.reset_scheduled = false;
     badge_line_init(&s_ble.rx);
     badge_tc_frame_parser_init(&s_tc_parser);
-    badge_tc_image_stream_reset(&s_tc_image_stream);
+    badge_tc_image_reset(true);
     xSemaphoreGive(s_ble.mutex);
 
     if (was_connected) {
@@ -1662,8 +1760,10 @@ esp_err_t badge_ble_init(const badge_ble_config_t *config)
                                       sizeof(s_tc_identity));
     }
     badge_tc_frame_parser_init(&s_tc_parser);
-    badge_tc_image_stream_init(&s_tc_image_stream, badge_tc_png_data, NULL);
+    badge_tc_image_stream_init(&s_tc_image_stream, badge_tc_image_data, NULL);
     badge_png_stream_init(&s_tc_png_stream, NULL);
+    s_tc_image_kind = BADGE_TC_IMAGE_UNKNOWN;
+    s_tc_image_probe_len = 0U;
 
     rc = badge_ble_lifecycle_init(&lifecycle_ops, &retry_safe);
     if (rc != 0) {

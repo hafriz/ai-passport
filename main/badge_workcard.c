@@ -257,6 +257,60 @@ static bool tc_json_number(tc_json_t *json)
     return json->pos > start;
 }
 
+typedef enum {
+    TC_UINT_OK = 0,
+    TC_UINT_INVALID,
+    TC_UINT_TOO_LONG,
+} tc_uint_result_t;
+
+/* Parses a non-negative JSON integer (no sign, fraction or exponent). */
+static tc_uint_result_t tc_json_uint(tc_json_t *json, uint32_t *out)
+{
+    uint64_t value = 0;
+    bool overflow = false;
+    size_t digits = 0;
+
+    tc_json_skip_ws(json);
+    if (json->pos >= json->length) {
+        return TC_UINT_INVALID;
+    }
+    if (json->data[json->pos] == '0') {
+        ++json->pos;
+        ++digits;
+        if (json->pos < json->length && json->data[json->pos] >= '0' &&
+            json->data[json->pos] <= '9') {
+            return TC_UINT_INVALID;
+        }
+    } else if (json->data[json->pos] >= '1' && json->data[json->pos] <= '9') {
+        while (json->pos < json->length && json->data[json->pos] >= '0' &&
+               json->data[json->pos] <= '9') {
+            uint32_t digit = (uint32_t)(json->data[json->pos] - '0');
+            value = value * 10U + digit;
+            if (value > UINT32_MAX) {
+                overflow = true;
+                value = UINT32_MAX;
+            }
+            ++json->pos;
+            ++digits;
+        }
+    } else {
+        return TC_UINT_INVALID;
+    }
+    (void)digits;
+    if (json->pos < json->length &&
+        (json->data[json->pos] == '.' || json->data[json->pos] == 'e' ||
+         json->data[json->pos] == 'E')) {
+        return TC_UINT_INVALID;
+    }
+    if (overflow) {
+        return TC_UINT_TOO_LONG;
+    }
+    if (out != NULL) {
+        *out = (uint32_t)value;
+    }
+    return TC_UINT_OK;
+}
+
 static bool tc_json_literal(tc_json_t *json, const char *literal)
 {
     size_t length = strlen(literal);
@@ -371,7 +425,9 @@ static bool tc_json_skip_value(tc_json_t *json, unsigned depth)
 
 bool badge_tc_config_has_changes(const badge_tc_config_t *config)
 {
-    return config != NULL && (config->has_name || config->has_title || config->has_email);
+    return config != NULL &&
+           (config->has_name || config->has_title || config->has_email ||
+            config->has_sleep_min);
 }
 
 uint8_t badge_tc_parse_config(const uint8_t *json_bytes, size_t length, badge_tc_config_t *out)
@@ -400,6 +456,7 @@ uint8_t badge_tc_parse_config(const uint8_t *json_bytes, size_t length, badge_tc
             char key[16];
             tc_str_result_t key_result;
             bool string_field = false;
+            bool sleep_min_field = false;
             char *destination = NULL;
             size_t capacity = 0U;
             bool is_intro = false;
@@ -432,6 +489,8 @@ uint8_t badge_tc_parse_config(const uint8_t *json_bytes, size_t length, badge_tc
                     destination = intro;
                     capacity = sizeof(intro);
                     is_intro = true;
+                } else if (strcmp(key, "sleep_min") == 0) {
+                    sleep_min_field = true;
                 }
             }
 
@@ -461,6 +520,18 @@ uint8_t badge_tc_parse_config(const uint8_t *json_bytes, size_t length, badge_tc
                 } else {
                     parsed.has_email = true;
                 }
+            } else if (sleep_min_field) {
+                uint32_t sleep_min = 0U;
+                tc_uint_result_t value_result = tc_json_uint(&json, &sleep_min);
+
+                if (value_result == TC_UINT_INVALID) {
+                    return BADGE_TC_STATUS_PARSE;
+                }
+                if (value_result == TC_UINT_TOO_LONG) {
+                    return BADGE_TC_STATUS_TOO_LONG;
+                }
+                parsed.has_sleep_min = true;
+                parsed.sleep_min = sleep_min;
             } else if (!tc_json_skip_value(&json, 1U)) {
                 return BADGE_TC_STATUS_PARSE;
             }

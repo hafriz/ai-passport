@@ -1,5 +1,6 @@
 idf_component_register(
     SRCS "main.c"
+         "badge_album.c"
          "badge_ble.c"
          "badge_ble_store.c"
          "badge_ble_lifecycle.c"
@@ -7,6 +8,7 @@ idf_component_register(
          "badge_line.c"
          "badge_net.c"
          "badge_opencode.c"
+         "badge_jpeg.c"
          "badge_png.c"
          "badge_profile.c"
          "badge_protocol.c"
@@ -16,7 +18,7 @@ idf_component_register(
          "badge_ui.c"
          "badge_workcard.c"
     INCLUDE_DIRS "."
-    REQUIRES bsp bt esp_event esp_hw_support esp_http_client esp_netif esp_timer esp_wifi nvs_flash
+    REQUIRES bsp bt esp_event esp_hw_support esp_http_client esp_netif esp_timer esp_wifi nvs_flash spiffs
 )
 
 # ESP-IDF 5.5.3 only applies WRITE_ENC to generated CCCDs. Wrap the private

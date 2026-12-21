@@ -31,6 +31,9 @@
 #define BADGE_PROFILE_TITLE_MAX 48U
 #define BADGE_PROFILE_EMAIL_MAX 64U
 
+/* Default auto screen-off time in minutes, matching the AI Passport app. */
+#define BADGE_SLEEP_MIN_DEFAULT 15U
+
 typedef struct {
     char name[BADGE_PROFILE_NAME_MAX];
     char title[BADGE_PROFILE_TITLE_MAX];
@@ -84,6 +87,7 @@ typedef enum {
 typedef enum {
     BADGE_PROMPT_PERMISSION = 0,
     BADGE_PROMPT_QUESTION,
+    BADGE_PROMPT_UPTIME,
 } badge_prompt_kind_t;
 
 typedef struct {
@@ -133,5 +137,5 @@ static inline uint8_t badge_session_state_from_u8(uint8_t value)
 
 static inline uint8_t badge_prompt_kind_from_u8(uint8_t value)
 {
-    return value <= (uint8_t)BADGE_PROMPT_QUESTION ? value : (uint8_t)BADGE_PROMPT_PERMISSION;
+    return value <= (uint8_t)BADGE_PROMPT_UPTIME ? value : (uint8_t)BADGE_PROMPT_PERMISSION;
 }

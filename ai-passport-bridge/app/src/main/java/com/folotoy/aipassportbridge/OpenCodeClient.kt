@@ -34,7 +34,7 @@ class OpenCodeClient(baseUrl: String, password: String) {
         .callTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    fun collect(seq: Int, host: String): Snapshot {
+    fun collect(seq: Int, host: String, uptime: UptimeResult? = null): Snapshot {
         val sessions = getArray("/session")
         val statuses = getObjectOrEmpty("/session/status")
         val permissions = getArrayOrEmpty("/permission")
@@ -78,6 +78,14 @@ class OpenCodeClient(baseUrl: String, password: String) {
         if (allTokens == 0) allTokens = totalTokens
 
         val prompts = JSONArray()
+        if (uptime != null && uptime.down) {
+            prompts.put(JSONObject().apply {
+                put("id", "uptime")
+                put("session_id", sanitize(uptime.monitorId, 27))
+                put("title", sanitize("UPTIME DOWN: ${uptime.monitorName}", 47))
+                put("kind", 2)
+            })
+        }
         for (i in 0 until permissions.length()) {
             if (prompts.length() >= 3) break
             val p = permissions.optJSONObject(i) ?: continue

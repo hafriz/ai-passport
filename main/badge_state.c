@@ -43,6 +43,7 @@ void badge_state_init(badge_state_t *state, uint64_t now_ms)
     state->power = BADGE_POWER_ON;
     state->last_activity_ms = now_ms;
     state->net_state = BADGE_NET_DISABLED;
+    state->sleep_min = BADGE_SLEEP_MIN_DEFAULT;
     (void)snprintf(state->profile.name, sizeof(state->profile.name), "Your Name");
     (void)snprintf(state->profile.title, sizeof(state->profile.title), "Designation");
     (void)snprintf(state->profile.email, sizeof(state->profile.email), "you@example.com");
@@ -52,6 +53,13 @@ void badge_state_set_ble_ready(badge_state_t *state, bool ready)
 {
     if (state != NULL) {
         state->ble_ready = ready;
+    }
+}
+
+void badge_state_set_sleep_min(badge_state_t *state, uint32_t minutes)
+{
+    if (state != NULL) {
+        state->sleep_min = minutes;
     }
 }
 
@@ -77,7 +85,13 @@ void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_
         }
         if (!state->passkey_visible) {
             uint64_t idle_ms = elapsed_since(now_ms, state->last_activity_ms);
-            if (state->power == BADGE_POWER_ON && idle_ms >= BADGE_DIM_AFTER_MS) {
+            uint64_t off_after_ms = (uint64_t)state->sleep_min * 60000ULL;
+
+            if (state->power != BADGE_POWER_OFF && state->sleep_min > 0U &&
+                idle_ms >= off_after_ms) {
+                set_power(state, BADGE_POWER_OFF, action);
+            } else if (state->power == BADGE_POWER_ON &&
+                       idle_ms >= BADGE_DIM_AFTER_MS) {
                 set_power(state, BADGE_POWER_DIM, action);
             }
         }
@@ -169,6 +183,11 @@ void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_
         state->profile.name[sizeof(state->profile.name) - 1U] = '\0';
         state->profile.title[sizeof(state->profile.title) - 1U] = '\0';
         state->profile.email[sizeof(state->profile.email) - 1U] = '\0';
+        wake_screen(state, now_ms, action);
+        break;
+
+    case BADGE_EVENT_ALBUM:
+        state->screen = BADGE_SCREEN_ALBUM;
         wake_screen(state, now_ms, action);
         break;
 
@@ -352,7 +371,14 @@ const char *badge_session_state_label(uint8_t state)
 
 const char *badge_prompt_kind_label(uint8_t kind)
 {
-    return kind == (uint8_t)BADGE_PROMPT_QUESTION ? "QUESTION" : "PERMISSION";
+    switch (kind) {
+    case (uint8_t)BADGE_PROMPT_QUESTION:
+        return "QUESTION";
+    case (uint8_t)BADGE_PROMPT_UPTIME:
+        return "UPTIME";
+    default:
+        return "PERMISSION";
+    }
 }
 
 const char *badge_link_label(badge_link_t link)

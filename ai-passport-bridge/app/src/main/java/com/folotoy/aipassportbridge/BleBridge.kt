@@ -14,6 +14,8 @@ import android.content.Context
 import android.os.Build
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -40,7 +42,11 @@ class BleBridge(
     @Volatile private var writeDone: CompletableDeferred<Boolean>? = null
     @Volatile private var ackWait: CompletableDeferred<JSONObject>? = null
     @Volatile private var servicesReady: CompletableDeferred<Boolean>? = null
+    @Volatile private var connected = false
+    private val writeMutex = Mutex()
     private val rxBuf = StringBuilder()
+
+    fun isConnected(): Boolean = connected && gatt != null && rxChar != null
 
     @SuppressLint("MissingPermission")
     suspend fun connect() {
@@ -51,21 +57,33 @@ class BleBridge(
         servicesReady = ready
         val callback = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                     onLog("Connected, requesting MTU...")
                     g.requestMtu(247)
-                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                } else {
+                    connected = false
+                    if (newState == BluetoothProfile.STATE_CONNECTED) {
+                        onLog("Connection failed (status=$status)")
+                        try { g.disconnect() } catch (_: Exception) {}
+                    }
                     if (!ready.isCompleted) ready.complete(false)
                     writeDone?.let { if (!it.isCompleted) it.complete(false) }
                     ackWait?.let { if (!it.isCompleted) it.completeExceptionally(RuntimeException("Disconnected")) }
                 }
             }
             override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-                mtuPayload = (mtu - 3).coerceIn(20, 244)
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    mtuPayload = (mtu - 3).coerceIn(20, 244)
+                }
                 onLog("MTU payload=$mtuPayload")
                 g.discoverServices()
             }
             override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    onLog("Service discovery failed (status=$status)")
+                    if (!ready.isCompleted) ready.complete(false)
+                    return
+                }
                 val svc = g.getService(NUS_SERVICE)
                 rxChar = svc?.getCharacteristic(NUS_RX)
                 txChar = svc?.getCharacteristic(NUS_TX)
@@ -105,8 +123,15 @@ class BleBridge(
         }
         val g = withContext(Dispatchers.Main) { device.connectGatt(context, false, callback) }
         gatt = g
-        val ok = withTimeout(15000) { ready.await() }
+        val ok = try {
+            withTimeout(15000) { ready.await() }
+        } catch (e: Exception) {
+            try { g.disconnect(); g.close() } catch (_: Exception) {}
+            gatt = null
+            throw e
+        }
         if (!ok) throw RuntimeException("BLE connect/service discovery failed")
+        connected = true
         onLog("Ready (NUS)")
     }
 
@@ -160,39 +185,43 @@ class BleBridge(
 
     @SuppressLint("MissingPermission")
     suspend fun sendLine(line: String) {
-        val g = gatt ?: throw RuntimeException("Not connected")
-        val rx = rxChar ?: throw RuntimeException("No RX characteristic")
-        val data = (line + "\n").toByteArray(Charsets.UTF_8)
-        var offset = 0
-        while (offset < data.size) {
-            val end = minOf(offset + mtuPayload, data.size)
-            val chunk = data.copyOfRange(offset, end)
-            val done = CompletableDeferred<Boolean>()
-            writeDone = done
-            val ok = withContext(Dispatchers.Main) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    g.writeCharacteristic(rx, chunk, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == 0
-                } else {
-                    @Suppress("DEPRECATION")
-                    run {
-                        rx.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                        rx.value = chunk
-                        g.writeCharacteristic(rx)
+        writeMutex.withLock {
+            val g = gatt ?: throw RuntimeException("Not connected")
+            val rx = rxChar ?: throw RuntimeException("No RX characteristic")
+            val data = (line + "\n").toByteArray(Charsets.UTF_8)
+            var offset = 0
+            while (offset < data.size) {
+                val end = minOf(offset + mtuPayload, data.size)
+                val chunk = data.copyOfRange(offset, end)
+                val done = CompletableDeferred<Boolean>()
+                writeDone = done
+                val ok = withContext(Dispatchers.Main) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        g.writeCharacteristic(
+                            rx, chunk, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                        ) == 0
+                    } else {
+                        @Suppress("DEPRECATION")
+                        run {
+                            rx.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                            rx.value = chunk
+                            g.writeCharacteristic(rx)
+                        }
                     }
                 }
+                if (!ok) throw RuntimeException("writeCharacteristic failed")
+                val wrote = withTimeout(5000) { done.await() }
+                if (!wrote) throw RuntimeException("write status failed")
+                offset = end
             }
-            if (!ok) throw RuntimeException("writeCharacteristic failed")
-            val wrote = withTimeout(5000) { done.await() }
-            if (!wrote) throw RuntimeException("write status failed")
-            offset = end
         }
     }
 
     suspend fun sendConfigAndWaitAck(line: String): JSONObject {
         val wait = CompletableDeferred<JSONObject>()
         ackWait = wait
-        sendLine(line)
         return try {
+            sendLine(line)
             withTimeout(10000) { wait.await() }
         } finally {
             ackWait = null
@@ -201,6 +230,8 @@ class BleBridge(
 
     @SuppressLint("MissingPermission")
     fun close() {
+        connected = false
+        try { gatt?.disconnect() } catch (_: Exception) {}
         try { gatt?.close() } catch (_: Exception) {}
         gatt = null
         rxChar = null

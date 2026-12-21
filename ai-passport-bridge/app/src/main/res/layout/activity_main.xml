@@ -69,6 +69,66 @@
             android:layout_marginBottom="12dp"
             android:background="#888888" />
 
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginBottom="12dp"
+            android:background="#888888" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Uptime Kuma monitor (phone notification + badge alert)"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/uptimeUrlInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Uptime Kuma URL"
+            android:inputType="textUri"
+            android:singleLine="true" />
+
+        <EditText
+            android:id="@+id/uptimeSlugInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Status page slug (elearning)"
+            android:inputType="text"
+            android:singleLine="true" />
+
+        <EditText
+            android:id="@+id/uptimeMonitorInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Monitor name or ID (Application e-Learning)"
+            android:inputType="text"
+            android:singleLine="true" />
+
+        <EditText
+            android:id="@+id/uptimeTokenInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="API token (optional, stored on phone)"
+            android:inputType="textPassword"
+            android:singleLine="true" />
+
+        <EditText
+            android:id="@+id/uptimeIntervalInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Uptime poll interval seconds (60)"
+            android:inputType="number"
+            android:singleLine="true" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginBottom="12dp"
+            android:background="#888888" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -89,6 +149,20 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="Start bridge" />
+
+        <Button
+            android:id="@+id/batteryButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Allow background (battery optimization)" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="The bridge keeps running in the background with a status notification, even after you leave this screen or swipe the app away. Allow notifications and turn off battery optimization if your phone still stops it."
+            android:textSize="12sp" />
 
         <TextView
             android:layout_width="match_parent"
