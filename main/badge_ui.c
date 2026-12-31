@@ -452,20 +452,19 @@ static void build_profile_page(void)
     if (card == NULL) {
         return;
     }
-    lv_obj_set_style_clip_corner(card, true, 0);
-
-    /* Maroon university banner. */
-    banner = add_box(card, 0, 0, card_w - 2, 30, COL_UMT_MAROON, 0, COL_UMT_MAROON, 0);
+    /* Keep the card corners plain: rounded clip_corner allocates a full-card
+     * layer on this no-PSRAM ESP32-C3 and can exhaust the heap while drawing. */
+    banner = add_box(card, 4, 4, card_w - 10, 24, COL_UMT_MAROON, 8, COL_UMT_MAROON, 0);
     if (banner != NULL) {
-        (void)add_label(banner, 1, 7, card_w - 4, "UNIVERSITI MALAYSIA TERENGGANU",
+        (void)add_label(banner, 0, 4, card_w - 10, "UNIVERSITI MALAYSIA TERENGGANU",
                         &lv_font_montserrat_12, 0xF7E3A1, LV_TEXT_ALIGN_CENTER);
     }
-    (void)add_box(card, 0, 29, card_w - 2, 2, COL_UMT_GOLD, 0, COL_UMT_GOLD, 0);
+    (void)add_box(card, 8, 29, card_w - 18, 2, COL_UMT_GOLD, 1, COL_UMT_GOLD, 0);
 
     /* Stylised UMT mark and STAFF label. */
     (void)add_label(card, 4, 33, card_w - 12, "UMT", &lv_font_montserrat_20,
                     COL_UMT_MAROON, LV_TEXT_ALIGN_CENTER);
-    (void)add_label(card, 4, 54, card_w - 12, "STAFF", &lv_font_montserrat_12,
+    (void)add_label(card, 4, 53, card_w - 12, "STAFF", &lv_font_montserrat_12,
                     COL_UMT_GOLD, LV_TEXT_ALIGN_CENTER);
 
     /* Photo frame and avatar. */
@@ -488,9 +487,9 @@ static void build_profile_page(void)
     }
 
     /* Navy name plate and bottom role/contact strip. */
-    name_bar = add_box(card, 0, 172, card_w - 2, 28, COL_UMT_NAVY, 0, COL_UMT_NAVY, 0);
+    name_bar = add_box(card, 4, 172, card_w - 10, 28, COL_UMT_NAVY, 6, COL_UMT_NAVY, 0);
     if (name_bar != NULL) {
-        s_profile_name = add_label(name_bar, 4, 3, card_w - 10, "Your Name",
+        s_profile_name = add_label(name_bar, 2, 3, card_w - 14, "Your Name",
                                    &lv_font_montserrat_20, 0xFFFFFF, LV_TEXT_ALIGN_CENTER);
     }
     s_profile_title = add_label(card, 6, 201, card_w - 18, "Designation",
