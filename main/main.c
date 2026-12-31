@@ -13,6 +13,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
@@ -333,8 +334,14 @@ static void app_task(void *arg)
     }
 
     if (bsp_lvgl_lock(1000)) {
+        ESP_LOGI(TAG, "heap before UI init: %u bytes",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
         if (!badge_ui_init()) {
-            ESP_LOGE(TAG, "UI init failed");
+            ESP_LOGE(TAG, "UI init failed, heap left: %u bytes",
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
+        } else {
+            ESP_LOGI(TAG, "UI ready, heap left: %u bytes",
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
         }
         bsp_lvgl_unlock();
     }
@@ -574,7 +581,6 @@ void app_main(void)
     badge_settings_init();
     badge_prefs_init();
     badge_album_init();
-    badge_sound_init();
 
     (void)bsp_i2c_init();
     if (bsp_display_init() != ESP_OK || bsp_lvgl_init() == NULL) {
