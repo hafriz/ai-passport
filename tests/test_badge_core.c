@@ -6,6 +6,7 @@
 #include "badge_json.h"
 #include "badge_opencode.h"
 #include "badge_png.h"
+#include "badge_prayer.h"
 #include "badge_protocol.h"
 #include "badge_sprite.h"
 #include "badge_state.h"
@@ -146,7 +147,7 @@ static void test_state_link_and_passkey(void)
     assert(view.overall == BADGE_OVERALL_OFFLINE);
     assert(view.stale);
     assert(!view.has_snapshot);
-    assert(view.screen == BADGE_SCREEN_PROFILE);
+    assert(view.screen == BADGE_SCREEN_LAUNCHER);
 
     badge_state_set_ble_ready(&state, true);
     badge_state_view(&state, 1000U, &battery, &view);
@@ -252,57 +253,57 @@ static void test_state_navigation_and_power(void)
     badge_state_t state;
     badge_event_t event;
     badge_action_t action;
-    badge_view_t view;
-    badge_battery_input_t battery = { .available = false, .percent = 0U };
     uint64_t now = 5000U;
 
     badge_state_init(&state, now);
+    assert(state.screen == BADGE_SCREEN_LAUNCHER);
+    assert(state.launcher_index == 0U);
+    assert(state.brightness_level == BADGE_BRIGHTNESS_LEVEL_COUNT - 1U);
+
     memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_KEY_UP;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.screen == BADGE_SCREEN_LAUNCHER);
+    assert(state.launcher_index == BADGE_TILE_COUNT - 1U);
+    event.type = BADGE_EVENT_KEY_DOWN;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.launcher_index == 0U);
 
+    /* Launcher selection moves within the tile grid; OK opens the tile. */
     event.type = BADGE_EVENT_KEY_DOWN;
     badge_state_apply(&state, &event, now, &action);
-    assert(state.screen == BADGE_SCREEN_COMPANION);
-    event.type = BADGE_EVENT_KEY_DOWN;
-    badge_state_apply(&state, &event, now, &action);
-    assert(state.screen == BADGE_SCREEN_SESSIONS);
-    event.type = BADGE_EVENT_KEY_DOWN;
-    badge_state_apply(&state, &event, now, &action);
-    assert(state.screen == BADGE_SCREEN_ALERTS);
-    event.type = BADGE_EVENT_KEY_DOWN;
-    badge_state_apply(&state, &event, now, &action);
-    assert(state.screen == BADGE_SCREEN_LINK);
-    event.type = BADGE_EVENT_KEY_DOWN;
-    badge_state_apply(&state, &event, now, &action);
-    assert(state.screen == BADGE_SCREEN_ALBUM);
-    event.type = BADGE_EVENT_KEY_DOWN;
-    badge_state_apply(&state, &event, now, &action);
-    assert(state.screen == BADGE_SCREEN_PROFILE);
-    event.type = BADGE_EVENT_KEY_UP;
-    badge_state_apply(&state, &event, now, &action);
-    assert(state.screen == BADGE_SCREEN_ALBUM);
-    event.type = BADGE_EVENT_KEY_UP;
-    badge_state_apply(&state, &event, now, &action);
-    assert(state.screen == BADGE_SCREEN_LINK);
-    event.type = BADGE_EVENT_KEY_UP;
-    badge_state_apply(&state, &event, now, &action);
-    assert(state.screen == BADGE_SCREEN_ALERTS);
-    event.type = BADGE_EVENT_KEY_UP;
-    badge_state_apply(&state, &event, now, &action);
-    assert(state.screen == BADGE_SCREEN_SESSIONS);
-    event.type = BADGE_EVENT_KEY_UP;
-    badge_state_apply(&state, &event, now, &action);
-    assert(state.screen == BADGE_SCREEN_COMPANION);
-    event.type = BADGE_EVENT_KEY_UP;
-    badge_state_apply(&state, &event, now, &action);
-    assert(state.screen == BADGE_SCREEN_PROFILE);
-
+    assert(state.launcher_index == 1U);
+    assert(state.screen == BADGE_SCREEN_LAUNCHER);
     event.type = BADGE_EVENT_KEY_OK;
     badge_state_apply(&state, &event, now, &action);
-    assert(action.send_refresh);
-    badge_state_view(&state, now, &battery, &view);
-    assert(view.refresh_active);
-    badge_state_view(&state, now + BADGE_REFRESH_TOAST_MS, &battery, &view);
-    assert(!view.refresh_active);
+    assert(state.screen == BADGE_SCREEN_SOS);
+
+    /* SOS OK toggles the siren action; long OK returns home and stops it. */
+    event.type = BADGE_EVENT_KEY_OK;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.sos_active);
+    assert(action.update_audio);
+    assert(action.audio_mode == BADGE_SOUND_SOS);
+    event.type = BADGE_EVENT_KEY_OK_LONG;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.screen == BADGE_SCREEN_LAUNCHER);
+    assert(!state.sos_active);
+    assert(action.update_audio);
+    assert(action.audio_mode == BADGE_SOUND_OFF);
+
+    /* Open Display and lower brightness with DOWN. */
+    event.type = BADGE_EVENT_KEY_UP;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.launcher_index == 0U);
+    event.type = BADGE_EVENT_KEY_OK;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.screen == BADGE_SCREEN_DISPLAY);
+    action.update_backlight = false;
+    event.type = BADGE_EVENT_KEY_DOWN;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.brightness_level == 2U);
+    assert(action.update_backlight);
+    assert(action.backlight == 75U);
 
     /* Idle dims first; automatic screen-off follows the configured sleep_min. */
     event.type = BADGE_EVENT_TICK;
@@ -321,22 +322,25 @@ static void test_state_navigation_and_power(void)
         event.type = BADGE_EVENT_KEY_DOWN;
         badge_state_apply(&state, &event, now + BADGE_DIM_AFTER_MS + 60010U, &action);
         assert(action.update_backlight);
-        assert(action.backlight == BADGE_BACKLIGHT_ON);
+        assert(action.backlight == 75U);
         assert(state.screen == before);
         assert(state.power == BADGE_POWER_ON);
     }
 
-    /* Manual OK long press still toggles screen off/on when not pairing. */
+    /* In an app, long OK returns home; on the launcher it toggles panel off. */
     event.type = BADGE_EVENT_KEY_OK_LONG;
     badge_state_apply(&state, &event, now + 50000U, &action);
+    assert(state.screen == BADGE_SCREEN_LAUNCHER);
+    assert(state.power == BADGE_POWER_ON);
+    badge_state_apply(&state, &event, now + 60000U, &action);
     assert(action.update_backlight);
     assert(action.backlight == BADGE_BACKLIGHT_OFF);
     assert(state.power == BADGE_POWER_OFF);
 
     event.type = BADGE_EVENT_KEY_OK_LONG;
-    badge_state_apply(&state, &event, now + 60000U, &action);
+    badge_state_apply(&state, &event, now + 70000U, &action);
     assert(action.update_backlight);
-    assert(action.backlight == BADGE_BACKLIGHT_ON);
+    assert(action.backlight == 75U);
     assert(state.power == BADGE_POWER_ON);
 
     /* A pairing passkey wakes the screen even while manually off. */
@@ -349,7 +353,7 @@ static void test_state_navigation_and_power(void)
     event.data.passkey = 99U;
     badge_state_apply(&state, &event, now + 200100U, &action);
     assert(action.update_backlight);
-    assert(action.backlight == BADGE_BACKLIGHT_ON);
+    assert(action.backlight == 75U);
     assert(state.power == BADGE_POWER_ON);
 
     /* OK long does not turn the panel off under the pairing overlay. */
@@ -357,6 +361,166 @@ static void test_state_navigation_and_power(void)
     badge_state_apply(&state, &event, now + 200200U, &action);
     assert(state.power == BADGE_POWER_ON);
     assert(state.passkey_visible);
+}
+
+static void test_open_tile(badge_state_t *state, badge_screen_t target, uint64_t now)
+{
+    badge_event_t event;
+    badge_action_t action;
+    int guard = 0;
+
+    state->screen = BADGE_SCREEN_LAUNCHER;
+    while (state->launcher_index != (uint8_t)(target - 1) && guard++ < BADGE_TILE_COUNT) {
+        memset(&event, 0, sizeof(event));
+        event.type = BADGE_EVENT_KEY_DOWN;
+        badge_state_apply(state, &event, now, &action);
+    }
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_KEY_OK;
+    badge_state_apply(state, &event, now, &action);
+    assert(state->screen == target);
+}
+
+static void test_state_launcher_apps(void)
+{
+    badge_state_t state;
+    badge_event_t event;
+    badge_action_t action;
+    badge_view_t view;
+    badge_battery_input_t battery = { .available = false, .percent = 0U };
+    const uint64_t now = 10000U;
+
+    badge_state_init(&state, now);
+
+    /* Display: UP/DOWN adjust, OK cycles brightness. */
+    test_open_tile(&state, BADGE_SCREEN_DISPLAY, now);
+    memset(&action, 0, sizeof(action));
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_KEY_OK;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.brightness_level == 0U);
+    assert(action.update_backlight && action.backlight == 25U);
+    badge_state_view(&state, now, &battery, &view);
+    assert(view.brightness_percent == 25U);
+
+    /* Music: play, switch track, stop. */
+    test_open_tile(&state, BADGE_SCREEN_MUSIC, now);
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_KEY_OK;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.music_playing);
+    assert(action.update_audio && action.audio_mode == BADGE_SOUND_MUSIC);
+    assert(action.audio_track == 0U);
+    event.type = BADGE_EVENT_KEY_DOWN;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.music_track == 1U);
+    assert(action.update_audio && action.audio_track == 1U);
+    event.type = BADGE_EVENT_KEY_OK;
+    badge_state_apply(&state, &event, now, &action);
+    assert(!state.music_playing);
+    assert(action.update_audio && action.audio_mode == BADGE_SOUND_OFF);
+
+    /* Radio: play, switch station, leaving stops it. */
+    test_open_tile(&state, BADGE_SCREEN_RADIO, now);
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_KEY_OK;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.radio_playing);
+    assert(action.update_audio && action.audio_mode == BADGE_SOUND_RADIO);
+    event.type = BADGE_EVENT_KEY_UP;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.radio_station == 2U);
+    assert(action.update_audio && action.audio_track == 2U);
+    event.type = BADGE_EVENT_KEY_OK_LONG;
+    badge_state_apply(&state, &event, now, &action);
+    assert(!state.radio_playing);
+    assert(action.update_audio && action.audio_mode == BADGE_SOUND_OFF);
+    assert(state.screen == BADGE_SCREEN_LAUNCHER);
+
+    /* Remote: select refresh, then screen off. */
+    test_open_tile(&state, BADGE_SCREEN_REMOTE, now);
+    memset(&action, 0, sizeof(action));
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_KEY_OK;
+    badge_state_apply(&state, &event, now, &action);
+    assert(action.send_refresh);
+    badge_state_view(&state, now, &battery, &view);
+    assert(view.refresh_active);
+    event.type = BADGE_EVENT_KEY_DOWN;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.remote_index == 1U);
+    event.type = BADGE_EVENT_KEY_OK;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.power == BADGE_POWER_OFF);
+
+    /* Camera has no sensor; OK opens the Album viewer. */
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_KEY_OK_LONG;
+    badge_state_apply(&state, &event, now + 1000U, &action);
+    assert(state.power == BADGE_POWER_ON);
+    event.type = BADGE_EVENT_KEY_OK_LONG;
+    badge_state_apply(&state, &event, now + 2000U, &action);
+    assert(state.screen == BADGE_SCREEN_LAUNCHER);
+    test_open_tile(&state, BADGE_SCREEN_CAMERA, now + 3000U);
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_KEY_OK;
+    badge_state_apply(&state, &event, now + 3000U, &action);
+    assert(state.screen == BADGE_SCREEN_ALBUM);
+
+    /* Album push stops any sound. */
+    test_open_tile(&state, BADGE_SCREEN_MUSIC, now + 4000U);
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_KEY_OK;
+    badge_state_apply(&state, &event, now + 4000U, &action);
+    assert(state.music_playing);
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_ALBUM;
+    badge_state_apply(&state, &event, now + 5000U, &action);
+    assert(state.screen == BADGE_SCREEN_ALBUM);
+    assert(!state.music_playing);
+    assert(action.update_audio && action.audio_mode == BADGE_SOUND_OFF);
+
+    badge_state_set_brightness_level(&state, 99U);
+    badge_state_view(&state, now + 5000U, &battery, &view);
+    assert(view.brightness_level == BADGE_BRIGHTNESS_LEVEL_COUNT - 1U);
+    assert(view.brightness_percent == 100U);
+}
+
+static void test_prayer_times(void)
+{
+    badge_prayer_times_t times;
+    badge_prayer_times_t today;
+    uint32_t local_noon = 1798718400U; /* 2026-12-31 12:00 in UTC+8 */
+    uint32_t day_start = local_noon - 12U * 3600U;
+    uint8_t next = 0xffU;
+    uint16_t remaining = 0U;
+
+    assert(badge_prayer_calculate_day(local_noon, 5.3302, 103.1408, 8, &times));
+    assert(times.fajr < times.sunrise);
+    assert(times.sunrise < times.dhuhr);
+    assert(times.dhuhr < times.asr);
+    assert(times.asr < times.maghrib);
+    assert(times.maghrib < times.isha);
+    assert(times.fajr >= 5U * 60U && times.fajr <= 7U * 60U);
+    assert(times.dhuhr >= 12U * 60U && times.dhuhr <= 14U * 60U);
+    assert(times.asr >= 15U * 60U && times.asr <= 18U * 60U);
+    assert(times.maghrib >= 18U * 60U && times.maghrib <= 20U * 60U);
+    assert(times.isha >= 19U * 60U && times.isha <= 21U * 60U);
+    assert(times.fajr == badge_prayer_minutes(&times, 0U));
+    assert(times.isha == badge_prayer_minutes(&times, 4U));
+
+    assert(!badge_prayer_calculate_day(local_noon, 95.0, 103.0, 8, &times));
+    assert(!badge_prayer_calculate_day(local_noon, 5.0, 103.0, 99, &times));
+    assert(!badge_prayer_calculate_day(local_noon, 5.0, 103.0, 8, NULL));
+
+    badge_prayer_next(day_start + 14U * 3600U, 5.3302, 103.1408, 8, &next, &remaining, &today);
+    assert(next == 2U);
+    assert(remaining > 0U);
+    badge_prayer_next(day_start + 23U * 3600U, 5.3302, 103.1408, 8, &next, &remaining, &today);
+    assert(next == 0U);
+    assert(remaining >= 5U * 60U && remaining <= 8U * 60U);
+    assert(strcmp(badge_prayer_name(0U), "FAJR") == 0);
+    assert(strcmp(badge_prayer_name(4U), "ISHA") == 0);
 }
 
 static void test_state_clock(void)
@@ -383,6 +547,17 @@ static void test_state_clock(void)
     assert(strcmp(formatted, "14/11 22:13") == 0);
     badge_format_clock(0U, formatted, sizeof(formatted));
     assert(strcmp(formatted, "01/01 00:00") == 0);
+    badge_format_time(1798718400U, formatted, sizeof(formatted));
+    assert(strcmp(formatted, "12:00") == 0);
+    badge_format_date(1798718400U, formatted, sizeof(formatted));
+    assert(strcmp(formatted, "31/12") == 0);
+    badge_format_weekday_date(1798718400U, formatted, sizeof(formatted));
+    assert(strcmp(formatted, "Thu 31/12") == 0);
+    assert(badge_brightness_percent(0U) == 25U);
+    assert(badge_brightness_percent(1U) == 50U);
+    assert(badge_brightness_percent(2U) == 75U);
+    assert(badge_brightness_percent(3U) == 100U);
+    assert(badge_brightness_percent(99U) == 100U);
 
     memset(&event, 0, sizeof(event));
     event.type = BADGE_EVENT_SNAPSHOT;
@@ -1374,6 +1549,8 @@ int main(void)
     test_state_link_and_passkey();
     test_state_snapshot_and_staleness();
     test_state_navigation_and_power();
+    test_state_launcher_apps();
+    test_prayer_times();
     test_state_sleep_min_auto_off();
     test_state_clock();
     test_state_album_event();

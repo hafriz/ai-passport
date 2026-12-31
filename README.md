@@ -12,21 +12,38 @@ or pixel theme are reused.
 
 ## Features
 
-- Pixel companion canvas that changes mood with OpenCode state: offline/sleep, idle,
-  working/focus, and waiting for approval/alert.
-- Four redesigned screens navigated with the physical buttons:
-  1. **Companion** - profile header (name, avatar picture, designation and email)
-     with the animated pixel companion, mood, host/age, busy/idle, sessions and
-     token count below.
-  2. **Sessions** - up to three most recently updated sessions with title, agent,
-     state, tool, and age.
-  3. **Alerts** - up to three pending permission requests or questions with session
-     id. Display only: approvals and answers stay in OpenCode on the host.
-  4. **Link & Info** - host, OpenCode version, BLE link state, Wi-Fi/OpenCode
-     state, firmware version, battery, and button controls.
-  5. **Album** - full-screen 240x320 photo pushed from the AI Passport app,
-     rendered by LVGL's streaming TJPGD decoder; a newly pushed photo switches
-     the badge to this screen.
+- Smartwatch-style launcher with a large clock, date, link/battery status and
+  rounded app tiles in a two-column grid (six tiles per page, page dots).
+- App tiles:
+  1. **Display** - adjust screen brightness (25/50/75/100%, persisted in NVS)
+     and view the auto screen-off timeout.
+  2. **SOS** - emergency siren through the ES8311 speaker with a flashing red
+     screen; shows the saved profile contact. Press OK to start/stop.
+  3. **My Pass** - profile header (name, avatar picture, designation and email)
+     synced from the official AI Passport app.
+  4. **Settings** - host, OpenCode version, BLE link state, Wi-Fi/OpenCode state,
+     firmware version, battery, brightness, screen-off timeout and Solat zone.
+  5. **Alerts** - up to three pending permission requests, questions or Uptime
+     Kuma alerts with session id. Display only: approvals and answers stay in
+     OpenCode on the host.
+  6. **Music** - three built-in locally synthesised melodies with play/pause and
+     track selection.
+  7. **Camera** - AI Passport has no camera sensor; the tile explains this and
+     OK opens the Album viewer.
+  8. **Remote** - send an immediate OpenCode refresh request or turn the screen
+     off.
+  9. **Radio** - three locally synthesised ambient stations (Focus Noise, Ocean
+     Waves, Gentle Rain) with play/pause and station selection.
+  10. **Solat** - daily prayer times for Kuala Terengganu (Fajr 20 / Isha 18)
+      with the next prayer and countdown, calculated on the badge from the
+      synced clock.
+  11. **Album** - full-screen 240x320 photo pushed from the AI Passport app,
+      rendered by LVGL's streaming TJPGD decoder; a newly pushed photo switches
+      the badge to this screen.
+  12. **Companion** - pixel companion canvas that changes mood with OpenCode
+      state: offline/sleep, idle, working/focus, and waiting for approval/alert.
+  13. **Sessions** - up to three most recently updated sessions with title,
+      agent, state, tool, and age.
 - Profile and avatar editing from the official FoloToy AI Passport app over the
   TRAECARD BLE service, advertised alongside the OpenCode NUS service so the app
   lists the badge as a Passport. Changes are stored in NVS and survive reboot.
@@ -40,17 +57,13 @@ or pixel theme are reused.
     and displays it full-screen from the file without buffering the frame in RAM.
   - `sleep_min` from the app's Screen-off & Volume setting is applied and
     persisted in NVS (default 15 min; 0 disables automatic screen-off).
-  - Other config keys sent by the app (`time`, `img_mode`, `volume`, ...) are
-    accepted and ignored so the app's sync flow completes normally.
-- Battery indicator in the top-right corner, hidden when the optional gauge is not
-  detected or returns an invalid value.
 - BLE Nordic UART Service with LE Secure Connections passkey pairing. The passkey is
   shown in a full-screen pairing overlay and expires after 90 seconds.
 - **Badge Wi-Fi mode**: the badge joins a 2.4 GHz Wi-Fi network and polls the
   OpenCode server directly over the LAN with HTTP Basic auth (username `opencode`).
   No bridge process or computer Bluetooth connection is needed after setup. Wi-Fi
   and OpenCode settings are configured once over the encrypted BLE link with
-  `host/configure_badge.py`, stored in NVS, and shown on the Link & Info screen.
+  `host/configure_badge.py`, stored in NVS, and shown on the Settings screen.
   The poll interval defaults to 2 seconds and is configurable.
 - Optional computer bridge (`host/opencode_bridge.py`) for setups without badge
   Wi-Fi: it polls OpenCode and sends the same snapshots over BLE NUS, also read-only
@@ -64,10 +77,16 @@ or pixel theme are reused.
 
 | Input | Action |
 | --- | --- |
-| `UP` / `DOWN` click | Cycle Profile -> Companion -> Sessions -> Alerts -> Link & Info -> Album (and back) |
-| `OK` click | Wake if sleeping/dimmed, otherwise request an immediate refresh from the bridge |
-| `OK` long press | Wake, or turn the screen off/on (ignored while a passkey prompt is visible) |
-| Any key | Wake a dimmed or off screen without changing page |
+| Launcher `UP` / `DOWN` | Move the focus ring between app tiles (wraps and flips pages) |
+| Launcher `OK` | Open the focused tile |
+| Launcher `OK` long | Turn the screen off/on |
+| Inside an app `OK` long | Return to the launcher (stops Music/Radio/SOS) |
+| Inside Display | `UP`/`DOWN` adjust brightness, `OK` cycles brightness |
+| Inside SOS | `OK` toggles the siren + screen flash |
+| Inside Music / Radio | `OK` plays/pauses, `UP`/`DOWN` changes track/station |
+| Inside Remote | `UP`/`DOWN` selects, `OK` runs Refresh OpenCode or Screen off |
+| Inside Camera | `OK` opens Album |
+| Any key | Wake a dimmed or off screen without changing the current tile/app |
 
 Buttons are polled by the BSP and delivered through a non-blocking queue to a single
 application task; LVGL is only touched under `bsp_lvgl_lock()`.

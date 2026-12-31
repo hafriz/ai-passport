@@ -28,9 +28,11 @@
 #include "badge_ble.h"
 #include "badge_net.h"
 #include "badge_png.h"
+#include "badge_prefs.h"
 #include "badge_profile.h"
 #include "badge_protocol.h"
 #include "badge_settings.h"
+#include "badge_sound.h"
 #include "badge_state.h"
 #include "badge_ui.h"
 #include "badge_workcard.h"
@@ -272,6 +274,10 @@ static void apply_state_event(badge_state_t *state, const badge_event_t *event, 
             }
         }
     }
+    if (action.update_audio) {
+        badge_sound_set(action.audio_mode, action.audio_track);
+    }
+    badge_prefs_set_brightness_level(state->brightness_level);
 }
 
 static void render_ui(const badge_state_t *state, const badge_battery_input_t *battery,
@@ -314,6 +320,7 @@ static void app_task(void *arg)
 
     (void)arg;
     badge_state_init(&state, now_ms);
+    badge_state_set_brightness_level(&state, badge_prefs_brightness_level());
     badge_state_set_sleep_min(&state, badge_profile_sleep_min());
     badge_state_set_clock(&state, badge_profile_epoch(), now_ms);
     {
@@ -565,14 +572,16 @@ void app_main(void)
     }
     badge_profile_init();
     badge_settings_init();
+    badge_prefs_init();
     badge_album_init();
+    badge_sound_init();
 
     (void)bsp_i2c_init();
     if (bsp_display_init() != ESP_OK || bsp_lvgl_init() == NULL) {
         ESP_LOGE(TAG, "display/LVGL init failed");
         return;
     }
-    bsp_display_backlight(100);
+    bsp_display_backlight(badge_brightness_percent(badge_prefs_brightness_level()));
 
     if (bsp_battery_init() != ESP_OK) {
         ESP_LOGW(TAG, "battery gauge not detected; hiding battery indicator");

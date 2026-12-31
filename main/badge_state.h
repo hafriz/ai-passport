@@ -20,15 +20,40 @@
 #define BADGE_BACKLIGHT_DIM 15U
 #define BADGE_BACKLIGHT_OFF 0U
 
+#define BADGE_TILE_COLUMNS 2
+#define BADGE_TILE_ROWS 3
+#define BADGE_TILES_PER_PAGE (BADGE_TILE_COLUMNS * BADGE_TILE_ROWS)
+#define BADGE_BRIGHTNESS_LEVEL_COUNT 4
+#define BADGE_MUSIC_TRACK_COUNT 3
+#define BADGE_RADIO_STATION_COUNT 3
+#define BADGE_REMOTE_ITEM_COUNT 2
+
 typedef enum {
-    BADGE_SCREEN_PROFILE = 0,
+    BADGE_SCREEN_LAUNCHER = 0,
+    BADGE_SCREEN_DISPLAY,
+    BADGE_SCREEN_SOS,
+    BADGE_SCREEN_PROFILE,
+    BADGE_SCREEN_LINK,
+    BADGE_SCREEN_ALERTS,
+    BADGE_SCREEN_MUSIC,
+    BADGE_SCREEN_CAMERA,
+    BADGE_SCREEN_REMOTE,
+    BADGE_SCREEN_RADIO,
+    BADGE_SCREEN_SOLAT,
+    BADGE_SCREEN_ALBUM,
     BADGE_SCREEN_COMPANION,
     BADGE_SCREEN_SESSIONS,
-    BADGE_SCREEN_ALERTS,
-    BADGE_SCREEN_LINK,
-    BADGE_SCREEN_ALBUM,
     BADGE_SCREEN_COUNT,
 } badge_screen_t;
+
+#define BADGE_TILE_COUNT ((int)BADGE_SCREEN_COUNT - 1)
+
+typedef enum {
+    BADGE_SOUND_OFF = 0,
+    BADGE_SOUND_MUSIC,
+    BADGE_SOUND_RADIO,
+    BADGE_SOUND_SOS,
+} badge_sound_t;
 
 typedef enum {
     BADGE_POWER_ON = 0,
@@ -86,6 +111,9 @@ typedef struct {
     bool send_ack;
     uint32_t ack_seq;
     bool send_refresh;
+    bool update_audio;
+    badge_sound_t audio_mode;
+    uint8_t audio_track;
 } badge_action_t;
 
 typedef struct {
@@ -101,6 +129,14 @@ typedef struct {
     uint64_t passkey_ms;
     badge_screen_t screen;
     badge_power_t power;
+    uint8_t launcher_index;
+    uint8_t brightness_level;
+    uint8_t music_track;
+    bool music_playing;
+    uint8_t radio_station;
+    bool radio_playing;
+    bool sos_active;
+    uint8_t remote_index;
     uint64_t last_activity_ms;
     uint64_t refresh_until_ms;
     badge_profile_text_t profile;
@@ -153,12 +189,24 @@ typedef struct {
     bool clock_valid;
     uint32_t clock_local_epoch;
     uint8_t net_state;
+    uint8_t launcher_index;
+    uint8_t brightness_level;
+    uint8_t brightness_percent;
+    uint32_t sleep_min;
+    uint8_t music_track;
+    bool music_playing;
+    uint8_t radio_station;
+    bool radio_playing;
+    bool sos_active;
+    uint8_t remote_index;
 } badge_view_t;
 
 void badge_state_init(badge_state_t *state, uint64_t now_ms);
 void badge_state_set_ble_ready(badge_state_t *state, bool ready);
 /* Auto screen-off time in minutes; 0 disables automatic screen-off. */
 void badge_state_set_sleep_min(badge_state_t *state, uint32_t minutes);
+/* Sets the active backlight brightness level (0..3 -> 25/50/75/100%). */
+void badge_state_set_brightness_level(badge_state_t *state, uint8_t level);
 /* Sets the wall clock (UTC epoch seconds) from the app or bridge snapshot. */
 void badge_state_set_clock(badge_state_t *state, uint32_t epoch_seconds, uint64_t now_ms);
 void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_t now_ms,
@@ -171,6 +219,12 @@ void badge_format_age(uint32_t age_s, char *buffer, size_t capacity);
 void badge_format_tokens(uint32_t tokens, char *buffer, size_t capacity);
 /* Formats a UTC epoch as "DD/MM HH:MM" (caller adds the local timezone). */
 void badge_format_clock(uint32_t epoch_seconds, char *buffer, size_t capacity);
+/* Formats local epoch seconds as "HH:MM" and "DD/MM". */
+void badge_format_time(uint32_t epoch_seconds, char *buffer, size_t capacity);
+void badge_format_date(uint32_t epoch_seconds, char *buffer, size_t capacity);
+/* Formats local epoch seconds as "Wed 31/12". */
+void badge_format_weekday_date(uint32_t epoch_seconds, char *buffer, size_t capacity);
+uint8_t badge_brightness_percent(uint8_t level);
 const char *badge_overall_label(uint8_t overall);
 const char *badge_session_state_label(uint8_t state);
 const char *badge_prompt_kind_label(uint8_t kind);
