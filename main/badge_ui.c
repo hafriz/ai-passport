@@ -439,8 +439,8 @@ static void build_profile_page(void)
 {
     lv_obj_t *page = s_pages[BADGE_SCREEN_PROFILE];
     lv_obj_t *card;
-    lv_obj_t *banner;
-    lv_obj_t *name_bar;
+    lv_obj_t *banner_label;
+    lv_obj_t *name_label;
     const int avatar_x = (UI_W - BADGE_AVATAR_SIZE) / 2;
     const int card_x = 12;
     const int card_y = 44;
@@ -452,29 +452,33 @@ static void build_profile_page(void)
     if (card == NULL) {
         return;
     }
-    /* Keep the card corners plain: rounded clip_corner allocates a full-card
-     * layer on this no-PSRAM ESP32-C3 and can exhaust the heap while drawing. */
-    banner = add_box(card, 4, 4, card_w - 10, 24, COL_UMT_MAROON, 8, COL_UMT_MAROON, 0);
-    if (banner != NULL) {
-        (void)add_label(banner, 0, 4, card_w - 10, "UNIVERSITI MALAYSIA TERENGGANU",
-                        &lv_font_montserrat_12, 0xF7E3A1, LV_TEXT_ALIGN_CENTER);
-    }
-    (void)add_box(card, 8, 29, card_w - 18, 2, COL_UMT_GOLD, 1, COL_UMT_GOLD, 0);
 
-    /* Stylised UMT mark and STAFF label. */
-    (void)add_label(card, 4, 33, card_w - 12, "UMT", &lv_font_montserrat_20,
+    /* The banner and name plate use styled labels instead of extra boxes and
+     * avoid rounded clip_corner layers; this keeps the card light enough for
+     * the no-PSRAM ESP32-C3. */
+    banner_label = add_label(card, 4, 4, card_w - 10, "UNIVERSITI MALAYSIA TERENGGANU",
+                             &lv_font_montserrat_12, 0xF7E3A1, LV_TEXT_ALIGN_CENTER);
+    if (banner_label != NULL) {
+        lv_obj_set_height(banner_label, 24);
+        lv_obj_set_style_pad_top(banner_label, 4, 0);
+        lv_obj_set_style_bg_color(banner_label, lv_color_hex(COL_UMT_MAROON), 0);
+        lv_obj_set_style_bg_opa(banner_label, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(banner_label, 8, 0);
+    }
+
+    (void)add_label(card, 4, 30, card_w - 12, "UMT", &lv_font_montserrat_20,
                     COL_UMT_MAROON, LV_TEXT_ALIGN_CENTER);
-    (void)add_label(card, 4, 53, card_w - 12, "STAFF", &lv_font_montserrat_12,
+    (void)add_label(card, 4, 51, card_w - 12, "STAFF", &lv_font_montserrat_12,
                     COL_UMT_GOLD, LV_TEXT_ALIGN_CENTER);
 
     /* Photo frame and avatar. */
-    (void)add_box(card, avatar_x - card_x - 3, 69, BADGE_AVATAR_SIZE + 6,
+    (void)add_box(card, avatar_x - card_x - 3, 68, BADGE_AVATAR_SIZE + 6,
                   BADGE_AVATAR_SIZE + 6, 0xFFFFFF, 6, COL_UMT_GOLD, 2);
-    s_avatar_placeholder = add_label(page, avatar_x, 112, BADGE_AVATAR_SIZE, "PHOTO",
+    s_avatar_placeholder = add_label(page, avatar_x, 155, BADGE_AVATAR_SIZE, "PHOTO",
                                      &lv_font_montserrat_14, COL_UMT_TEXT, LV_TEXT_ALIGN_CENTER);
     s_avatar_image = lv_image_create(page);
     if (s_avatar_image != NULL) {
-        lv_obj_set_pos(s_avatar_image, avatar_x, 116);
+        lv_obj_set_pos(s_avatar_image, avatar_x, 115);
         lv_obj_set_size(s_avatar_image, BADGE_AVATAR_SIZE, BADGE_AVATAR_SIZE);
         memset(&s_avatar_dsc, 0, sizeof(s_avatar_dsc));
         s_avatar_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
@@ -486,11 +490,15 @@ static void build_profile_page(void)
         lv_obj_add_flag(s_avatar_image, LV_OBJ_FLAG_HIDDEN);
     }
 
-    /* Navy name plate and bottom role/contact strip. */
-    name_bar = add_box(card, 4, 172, card_w - 10, 28, COL_UMT_NAVY, 6, COL_UMT_NAVY, 0);
-    if (name_bar != NULL) {
-        s_profile_name = add_label(name_bar, 2, 3, card_w - 14, "Your Name",
-                                   &lv_font_montserrat_20, 0xFFFFFF, LV_TEXT_ALIGN_CENTER);
+    name_label = add_label(card, 4, 172, card_w - 10, "Your Name",
+                           &lv_font_montserrat_20, 0xFFFFFF, LV_TEXT_ALIGN_CENTER);
+    s_profile_name = name_label;
+    if (name_label != NULL) {
+        lv_obj_set_height(name_label, 28);
+        lv_obj_set_style_pad_top(name_label, 3, 0);
+        lv_obj_set_style_bg_color(name_label, lv_color_hex(COL_UMT_NAVY), 0);
+        lv_obj_set_style_bg_opa(name_label, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(name_label, 6, 0);
     }
     s_profile_title = add_label(card, 6, 201, card_w - 18, "Designation",
                                 &lv_font_montserrat_12, COL_UMT_MAROON, LV_TEXT_ALIGN_CENTER);
@@ -985,8 +993,7 @@ static void refresh_profile(const badge_view_t *view)
         const lv_font_t *font = use_small_name_font ? &lv_font_montserrat_14
                                                     : &lv_font_montserrat_20;
         lv_obj_set_style_text_font(s_profile_name, font, 0);
-        lv_obj_set_height(s_profile_name, use_small_name_font ? UI_LINE_H_14 : UI_LINE_H_20);
-        lv_obj_set_y(s_profile_name, use_small_name_font ? 6 : 3);
+        lv_obj_set_style_pad_top(s_profile_name, use_small_name_font ? 6 : 3, 0);
         s_profile_name_small = use_small_name_font;
     }
     set_text(s_profile_name, name);

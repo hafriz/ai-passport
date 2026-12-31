@@ -265,6 +265,9 @@ void badge_sound_init(void)
 
 void badge_sound_set(badge_sound_t mode, uint8_t track)
 {
+    if (mode != BADGE_SOUND_OFF && s_task == NULL) {
+        badge_sound_init();
+    }
     s_requested_track = track;
     s_requested_mode = (uint8_t)mode;
 }
