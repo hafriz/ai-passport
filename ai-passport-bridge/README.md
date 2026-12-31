@@ -30,7 +30,8 @@ Create/signing uses `keystore/keystore.properties` (not committed) and the local
 
 The app includes an **AI Bot** section. Paste an OpenCode Go personal API key
 (`oc_sk_...`, stored only on the phone), keep the model as
-`deepseek-v4.1-flash`, then type a question or use **Voice ask**. The phone
+`deepseek-v4.1-flash`, then type a question (auto-sends after a short pause or Enter) or use
+**Voice ask** (auto-sends after speech). The phone
 calls `https://opencode.ai/inference/go/openai/v1/chat/completions`, sends the
 question/answer to the badge over BLE NUS, and the badge opens the **AI Bot**
 tile with the answer. The firmware never stores the API key or opens TLS.

@@ -11,6 +11,10 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.speech.RecognizerIntent
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -21,6 +25,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -49,6 +55,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: android.content.SharedPreferences
 
     private var pendingAction: (() -> Unit)? = null
+    private var autoAskJob: Job? = null
+    private var programmaticQuestionChange = false
+    private var lastAutoAsked = ""
 
     private val speechLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -59,7 +68,11 @@ class MainActivity : AppCompatActivity() {
                 ?.firstOrNull()
                 .orEmpty()
             if (text.isNotBlank()) {
+                autoAskJob?.cancel()
+                programmaticQuestionChange = true
                 aiQuestionInput.setText(text)
+                programmaticQuestionChange = false
+                lastAutoAsked = text.trim()
                 askAi(text)
             }
         }
@@ -133,8 +146,48 @@ class MainActivity : AppCompatActivity() {
             }
         }
         batteryButton.setOnClickListener { requestBatteryExemption() }
-        askAiButton.setOnClickListener { askAi(aiQuestionInput.text.toString()) }
+        askAiButton.setOnClickListener {
+            autoAskJob?.cancel()
+            askAi(aiQuestionInput.text.toString())
+        }
         voiceAskButton.setOnClickListener { startVoiceAsk() }
+        aiQuestionInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (programmaticQuestionChange) return
+                autoAskJob?.cancel()
+                val text = s?.toString()?.trim().orEmpty()
+                if (text != lastAutoAsked) lastAutoAsked = ""
+                if (text.length < 3) return
+                autoAskJob = lifecycleScope.launch {
+                    delay(1800)
+                    if (aiQuestionInput.text.toString().trim() == text &&
+                        !BridgeState.aiBusy.value
+                    ) {
+                        lastAutoAsked = text
+                        askAi(text)
+                    }
+                }
+            }
+        })
+        aiQuestionInput.setOnEditorActionListener { _, actionId, event ->
+            val enter = event != null && event.keyCode == KeyEvent.KEYCODE_ENTER &&
+                event.action == KeyEvent.ACTION_DOWN
+            if (actionId == EditorInfo.IME_ACTION_SEND ||
+                actionId == EditorInfo.IME_ACTION_DONE || enter
+            ) {
+                autoAskJob?.cancel()
+                val text = aiQuestionInput.text.toString().trim()
+                if (text.isNotEmpty()) {
+                    lastAutoAsked = text
+                    askAi(text)
+                }
+                true
+            } else {
+                false
+            }
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -338,6 +391,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         savePrefs()
+        lastAutoAsked = question
         BridgeState.aiQuestion.value = question
         BridgeState.aiAnswer.value = "Thinking..."
         val service = Intent(this, BridgeService::class.java)
