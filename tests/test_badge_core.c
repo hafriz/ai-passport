@@ -1540,6 +1540,108 @@ static void test_opencode_snapshot(void)
                                           1U, 100U, "h", &snapshot));
 }
 
+static void test_protocol_parse_ai(void)
+{
+    badge_ai_msg_t msg;
+    static const char ask[] =
+        "{\"type\":\"ai\",\"v\":1,\"phase\":\"ask\",\"text\":\"What is the weather?\"}";
+    static const char answer[] =
+        "{\"type\":\"ai\",\"v\":1,\"phase\":\"answer\","
+        "\"text\":\"Line1\\nLine2 \\u00e9 ok\",\"extra\":{\"a\":[1,true]}}";
+    static const char error[] =
+        "{\"type\":\"ai\",\"v\":1,\"phase\":\"error\",\"text\":\"HTTP 401 bad key\"}";
+    static const char *const bad[] = {
+        "",
+        "{}",
+        "{\"type\":\"snapshot\",\"v\":1,\"phase\":\"ask\",\"text\":\"x\"}",
+        "{\"type\":\"ai\",\"v\":2,\"phase\":\"ask\",\"text\":\"x\"}",
+        "{\"type\":\"ai\",\"v\":1,\"phase\":\"other\",\"text\":\"x\"}",
+        "{\"type\":\"ai\",\"v\":1,\"text\":\"x\"}",
+        "{\"type\":\"ai\",\"v\":1,\"phase\":\"ask\"} trailing",
+        "{\"type\":\"ai\",\"v\":1,\"phase\":\"ask\",\"text\":7}",
+    };
+    size_t i;
+
+    assert(badge_protocol_parse_ai(ask, strlen(ask), &msg));
+    assert(msg.kind == BADGE_AI_KIND_ASK);
+    assert(strcmp(msg.text, "What is the weather?") == 0);
+
+    assert(badge_protocol_parse_ai(answer, strlen(answer), &msg));
+    assert(msg.kind == BADGE_AI_KIND_ANSWER);
+    assert(strcmp(msg.text, "Line1 Line2 ? ok") == 0);
+
+    assert(badge_protocol_parse_ai(error, strlen(error), &msg));
+    assert(msg.kind == BADGE_AI_KIND_ERROR);
+    assert(strcmp(msg.text, "HTTP 401 bad key") == 0);
+
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        bool ok = badge_protocol_parse_ai(bad[i], strlen(bad[i]), &msg);
+        if (ok) {
+            fprintf(stderr, "unexpected AI accept for case %zu: %s\n", i, bad[i]);
+            assert(0);
+        }
+        assert(msg.text[0] == '\0');
+    }
+    assert(!badge_protocol_parse_ai(NULL, 0U, &msg));
+    assert(!badge_protocol_parse_ai(ask, strlen(ask), NULL));
+}
+
+static void test_state_ai_event_and_paging(void)
+{
+    badge_state_t state;
+    badge_event_t event;
+    badge_action_t action;
+    badge_view_t view;
+    badge_battery_input_t battery = { .available = false, .percent = 0U };
+    const uint64_t now = 10000U;
+
+    badge_state_init(&state, now);
+    badge_state_set_ai_pages(&state, 3U);
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_AI;
+    badge_state_apply(&state, &event, now, &action);
+    assert(state.screen == BADGE_SCREEN_AI);
+    assert(state.ai_page == 0U);
+    badge_state_view(&state, now, &battery, &view);
+    assert(view.ai_page_count == 3U);
+    assert(view.ai_page == 0U);
+
+    event.type = BADGE_EVENT_KEY_DOWN;
+    badge_state_apply(&state, &event, now + 1000U, &action);
+    assert(state.ai_page == 1U);
+    event.type = BADGE_EVENT_KEY_DOWN;
+    badge_state_apply(&state, &event, now + 2000U, &action);
+    assert(state.ai_page == 2U);
+    event.type = BADGE_EVENT_KEY_DOWN;
+    badge_state_apply(&state, &event, now + 3000U, &action);
+    assert(state.ai_page == 2U);
+    event.type = BADGE_EVENT_KEY_UP;
+    badge_state_apply(&state, &event, now + 4000U, &action);
+    assert(state.ai_page == 1U);
+
+    badge_state_set_ai_pages(&state, 2U);
+    assert(state.ai_page == 1U);
+    badge_state_set_ai_pages(&state, 0U);
+    assert(state.ai_page_count == 1U);
+    assert(state.ai_page == 0U);
+
+    /* A new AI message while in another app wakes and opens AI Bot. */
+    state.screen = BADGE_SCREEN_LAUNCHER;
+    badge_state_set_ai_pages(&state, 4U);
+    state.ai_page = 2U;
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_AI;
+    badge_state_apply(&state, &event, now + 5000U, &action);
+    assert(state.screen == BADGE_SCREEN_AI);
+    assert(state.ai_page == 0U);
+
+    /* Long OK returns home like other apps. */
+    memset(&event, 0, sizeof(event));
+    event.type = BADGE_EVENT_KEY_OK_LONG;
+    badge_state_apply(&state, &event, now + 6000U, &action);
+    assert(state.screen == BADGE_SCREEN_LAUNCHER);
+}
+
 int main(void)
 {
     test_protocol_parse_snapshot();
@@ -1550,6 +1652,7 @@ int main(void)
     test_state_snapshot_and_staleness();
     test_state_navigation_and_power();
     test_state_launcher_apps();
+    test_state_ai_event_and_paging();
     test_prayer_times();
     test_state_sleep_min_auto_off();
     test_state_clock();
@@ -1564,6 +1667,7 @@ int main(void)
     test_workcard_config_parse();
     test_workcard_image_stream();
     test_workcard_identity();
+    test_protocol_parse_ai();
     test_protocol_config_and_json();
     test_opencode_snapshot();
     (void)puts("badge core host tests: PASS");

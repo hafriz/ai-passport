@@ -27,6 +27,7 @@
 #define BADGE_MUSIC_TRACK_COUNT 3
 #define BADGE_RADIO_STATION_COUNT 3
 #define BADGE_REMOTE_ITEM_COUNT 2
+#define BADGE_AI_MAX_PAGES 8U
 
 typedef enum {
     BADGE_SCREEN_LAUNCHER = 0,
@@ -40,6 +41,7 @@ typedef enum {
     BADGE_SCREEN_REMOTE,
     BADGE_SCREEN_RADIO,
     BADGE_SCREEN_SOLAT,
+    BADGE_SCREEN_AI,
     BADGE_SCREEN_ALBUM,
     BADGE_SCREEN_COMPANION,
     BADGE_SCREEN_SESSIONS,
@@ -89,6 +91,7 @@ typedef enum {
     BADGE_EVENT_BLE_UNSECURE,
     BADGE_EVENT_PROFILE,
     BADGE_EVENT_ALBUM,
+    BADGE_EVENT_AI,
     BADGE_EVENT_NET_STATE,
     BADGE_EVENT_SNAPSHOT_LOCAL,
 } badge_event_type_t;
@@ -137,6 +140,8 @@ typedef struct {
     bool radio_playing;
     bool sos_active;
     uint8_t remote_index;
+    uint8_t ai_page;
+    uint8_t ai_page_count;
     uint64_t last_activity_ms;
     uint64_t refresh_until_ms;
     badge_profile_text_t profile;
@@ -199,6 +204,8 @@ typedef struct {
     bool radio_playing;
     bool sos_active;
     uint8_t remote_index;
+    uint8_t ai_page;
+    uint8_t ai_page_count;
 } badge_view_t;
 
 void badge_state_init(badge_state_t *state, uint64_t now_ms);
@@ -207,6 +214,8 @@ void badge_state_set_ble_ready(badge_state_t *state, bool ready);
 void badge_state_set_sleep_min(badge_state_t *state, uint32_t minutes);
 /* Sets the active backlight brightness level (0..3 -> 25/50/75/100%). */
 void badge_state_set_brightness_level(badge_state_t *state, uint8_t level);
+/* Sets the number of scrollable AI answer pages (1..BADGE_AI_MAX_PAGES). */
+void badge_state_set_ai_pages(badge_state_t *state, uint8_t pages);
 /* Sets the wall clock (UTC epoch seconds) from the app or bridge snapshot. */
 void badge_state_set_clock(badge_state_t *state, uint32_t epoch_seconds, uint64_t now_ms);
 void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_t now_ms,

@@ -122,6 +122,8 @@ void badge_state_init(badge_state_t *state, uint64_t now_ms)
     state->launcher_index = 0U;
     state->brightness_level = BADGE_BRIGHTNESS_LEVEL_COUNT - 1U;
     state->remote_index = 0U;
+    state->ai_page = 0U;
+    state->ai_page_count = 1U;
     state->last_activity_ms = now_ms;
     state->net_state = BADGE_NET_DISABLED;
     state->sleep_min = BADGE_SLEEP_MIN_DEFAULT;
@@ -153,6 +155,23 @@ void badge_state_set_brightness_level(badge_state_t *state, uint8_t level)
         level = BADGE_BRIGHTNESS_LEVEL_COUNT - 1U;
     }
     state->brightness_level = level;
+}
+
+void badge_state_set_ai_pages(badge_state_t *state, uint8_t pages)
+{
+    if (state == NULL) {
+        return;
+    }
+    if (pages == 0U) {
+        pages = 1U;
+    }
+    if (pages > BADGE_AI_MAX_PAGES) {
+        pages = BADGE_AI_MAX_PAGES;
+    }
+    state->ai_page_count = pages;
+    if (state->ai_page >= pages) {
+        state->ai_page = (uint8_t)(pages - 1U);
+    }
 }
 
 void badge_state_set_clock(badge_state_t *state, uint32_t epoch_seconds, uint64_t now_ms)
@@ -241,6 +260,11 @@ void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_
                     (uint8_t)((state->remote_index + BADGE_REMOTE_ITEM_COUNT - 1) %
                               BADGE_REMOTE_ITEM_COUNT);
                 break;
+            case BADGE_SCREEN_AI:
+                if (state->ai_page > 0U) {
+                    --state->ai_page;
+                }
+                break;
             default:
                 break;
             }
@@ -266,6 +290,11 @@ void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_
             case BADGE_SCREEN_REMOTE:
                 state->remote_index = (uint8_t)((state->remote_index + 1) %
                                                 BADGE_REMOTE_ITEM_COUNT);
+                break;
+            case BADGE_SCREEN_AI:
+                if ((uint8_t)(state->ai_page + 1U) < state->ai_page_count) {
+                    ++state->ai_page;
+                }
                 break;
             default:
                 break;
@@ -398,6 +427,13 @@ void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_
         wake_screen(state, now_ms, action);
         break;
 
+    case BADGE_EVENT_AI:
+        stop_audio(state, action);
+        state->ai_page = 0U;
+        state->screen = BADGE_SCREEN_AI;
+        wake_screen(state, now_ms, action);
+        break;
+
     case BADGE_EVENT_NET_STATE:
         state->net_state = event->data.net_state <= (uint8_t)BADGE_NET_ERROR
                                ? event->data.net_state
@@ -458,6 +494,8 @@ void badge_state_view(const badge_state_t *state, uint64_t now_ms,
     view->radio_playing = state->radio_playing;
     view->sos_active = state->sos_active;
     view->remote_index = state->remote_index;
+    view->ai_page = state->ai_page;
+    view->ai_page_count = state->ai_page_count;
     view->clock_valid = state->clock_valid;
     if (state->clock_valid) {
         uint32_t elapsed_s = (uint32_t)(elapsed_since(now_ms, state->clock_ms) / 1000ULL);

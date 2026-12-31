@@ -25,6 +25,7 @@
 #include "bsp_i2c.h"
 #include "lvgl.h"
 
+#include "badge_ai.h"
 #include "badge_album.h"
 #include "badge_ble.h"
 #include "badge_net.h"
@@ -56,6 +57,7 @@ typedef enum {
     CONTROL_BLE_SECURE,
     CONTROL_BLE_UNSECURE,
     CONTROL_SNAPSHOT,
+    CONTROL_AI,
     CONTROL_TC_CONFIG,
     CONTROL_TC_IMAGE,
     CONTROL_TC_ALBUM,
@@ -183,6 +185,9 @@ static void on_ble_event(const badge_ble_event_t *event, void *context)
                                                 event->data.rx_line.length,
                                                 &control.data.netcfg)) {
             control.type = CONTROL_BLE_CONFIG;
+        } else if (badge_ai_handle_line(event->data.rx_line.data,
+                                        event->data.rx_line.length)) {
+            control.type = CONTROL_AI;
         } else {
             return;
         }
@@ -395,6 +400,16 @@ static void app_task(void *arg)
                 event.type = BADGE_EVENT_SNAPSHOT;
                 event.data.snapshot = control.data.snapshot;
                 break;
+            case CONTROL_AI: {
+                badge_event_t ai_event;
+
+                badge_state_set_ai_pages(&state, badge_ai_page_count());
+                memset(&ai_event, 0, sizeof(ai_event));
+                ai_event.type = BADGE_EVENT_AI;
+                apply_state_event(&state, &ai_event, now_ms);
+                dirty = true;
+                break;
+            }
             case CONTROL_TC_CONFIG: {
                 badge_tc_config_t config;
                 uint8_t status = badge_tc_parse_config(control.data.tc_config.payload,
@@ -581,6 +596,7 @@ void app_main(void)
     badge_settings_init();
     badge_prefs_init();
     badge_album_init();
+    badge_ai_init();
 
     (void)bsp_i2c_init();
     if (bsp_display_init() != ESP_OK || bsp_lvgl_init() == NULL) {

@@ -1,6 +1,8 @@
 package com.folotoy.aipassportbridge
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -8,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -28,6 +31,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var passwordInput: EditText
     private lateinit var prefixInput: EditText
     private lateinit var intervalInput: EditText
+    private lateinit var aiKeyInput: EditText
+    private lateinit var aiModelInput: EditText
+    private lateinit var aiQuestionInput: EditText
+    private lateinit var aiAnswerView: TextView
+    private lateinit var askAiButton: Button
+    private lateinit var voiceAskButton: Button
     private lateinit var uptimeUrlInput: EditText
     private lateinit var uptimeSlugInput: EditText
     private lateinit var uptimeMonitorInput: EditText
@@ -40,6 +49,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: android.content.SharedPreferences
 
     private var pendingAction: (() -> Unit)? = null
+
+    private val speechLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val text = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                .orEmpty()
+            if (text.isNotBlank()) {
+                aiQuestionInput.setText(text)
+                askAi(text)
+            }
+        }
+    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -69,6 +93,12 @@ class MainActivity : AppCompatActivity() {
         passwordInput = findViewById(R.id.passwordInput)
         prefixInput = findViewById(R.id.prefixInput)
         intervalInput = findViewById(R.id.intervalInput)
+        aiKeyInput = findViewById(R.id.aiKeyInput)
+        aiModelInput = findViewById(R.id.aiModelInput)
+        aiQuestionInput = findViewById(R.id.aiQuestionInput)
+        aiAnswerView = findViewById(R.id.aiAnswerView)
+        askAiButton = findViewById(R.id.askAiButton)
+        voiceAskButton = findViewById(R.id.voiceAskButton)
         uptimeUrlInput = findViewById(R.id.uptimeUrlInput)
         uptimeSlugInput = findViewById(R.id.uptimeSlugInput)
         uptimeMonitorInput = findViewById(R.id.uptimeMonitorInput)
@@ -85,6 +115,8 @@ class MainActivity : AppCompatActivity() {
         passwordInput.setText(prefs.getString("password", ""))
         prefixInput.setText(prefs.getString("prefix", "OpenCode-"))
         intervalInput.setText(prefs.getString("interval", "2"))
+        aiKeyInput.setText(prefs.getString("ai_key", ""))
+        aiModelInput.setText(prefs.getString("ai_model", OpenCodeGoClient.DEFAULT_MODEL))
         uptimeUrlInput.setText(prefs.getString("uptime_url", "https://uptime.epembelajaran.umt.edu.my"))
         uptimeSlugInput.setText(prefs.getString("uptime_slug", "elearning"))
         uptimeMonitorInput.setText(prefs.getString("uptime_monitor", "Application e-Learning"))
@@ -101,6 +133,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         batteryButton.setOnClickListener { requestBatteryExemption() }
+        askAiButton.setOnClickListener { askAi(aiQuestionInput.text.toString()) }
+        voiceAskButton.setOnClickListener { startVoiceAsk() }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -118,6 +152,18 @@ class MainActivity : AppCompatActivity() {
                     BridgeState.logs.collect { lines ->
                         statusView.text = lines.joinToString("\n")
                     }
+                }
+                launch {
+                    BridgeState.aiBusy.collect { busy ->
+                        askAiButton.isEnabled = !busy
+                        voiceAskButton.isEnabled = !busy
+                    }
+                }
+                launch {
+                    BridgeState.aiQuestion.collect { renderAiAnswer() }
+                }
+                launch {
+                    BridgeState.aiAnswer.collect { renderAiAnswer() }
                 }
             }
         }
@@ -163,6 +209,8 @@ class MainActivity : AppCompatActivity() {
             .putString("password", passwordInput.text.toString())
             .putString("prefix", prefixInput.text.toString().ifBlank { "OpenCode-" })
             .putString("interval", intervalInput.text.toString())
+            .putString("ai_key", aiKeyInput.text.toString().trim())
+            .putString("ai_model", aiModelInput.text.toString().trim().ifBlank { OpenCodeGoClient.DEFAULT_MODEL })
             .putString("uptime_url", uptimeUrlInput.text.toString().trim())
             .putString("uptime_slug", uptimeSlugInput.text.toString().trim().ifBlank { "elearning" })
             .putString("uptime_monitor", uptimeMonitorInput.text.toString().trim())
@@ -246,6 +294,60 @@ class MainActivity : AppCompatActivity() {
             BridgeState.running.value = false
         } catch (e: Exception) {
             BridgeState.log("Could not stop bridge service: ${e.message}")
+        }
+    }
+
+    private fun renderAiAnswer() {
+        val q = BridgeState.aiQuestion.value
+        val a = BridgeState.aiAnswer.value
+        aiAnswerView.text = when {
+            q.isBlank() && a.isBlank() -> ""
+            a.isBlank() -> "You: $q"
+            else -> "You: $q\n\nAI: $a"
+        }
+    }
+
+    private fun startVoiceAsk() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask AI Bot...")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+        }
+        try {
+            speechLauncher.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            BridgeState.log("Voice input unavailable on this phone.")
+            Toast.makeText(this, "Voice input unavailable", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            BridgeState.log("Voice input error: ${e.message}")
+        }
+    }
+
+    private fun askAi(rawQuestion: String) {
+        val question = rawQuestion.trim()
+        if (question.isBlank()) {
+            BridgeState.log("AI: type a question first.")
+            return
+        }
+        if (aiKeyInput.text.toString().trim().isBlank()) {
+            BridgeState.log("AI: set the OpenCode Go API key first.")
+            Toast.makeText(this, "Set OpenCode Go API key", Toast.LENGTH_SHORT).show()
+            return
+        }
+        savePrefs()
+        BridgeState.aiQuestion.value = question
+        BridgeState.aiAnswer.value = "Thinking..."
+        val service = Intent(this, BridgeService::class.java)
+            .setAction(BridgeService.ACTION_ASK_AI)
+            .putExtra(BridgeService.EXTRA_AI_QUESTION, question)
+        try {
+            ContextCompat.startForegroundService(this, service)
+        } catch (e: Exception) {
+            BridgeState.aiAnswer.value = "Error: ${e.message}"
+            BridgeState.log("Could not start AI request: ${e.message}")
         }
     }
 
