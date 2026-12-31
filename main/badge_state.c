@@ -9,21 +9,99 @@ static uint64_t elapsed_since(uint64_t now_ms, uint64_t then_ms)
     return now_ms >= then_ms ? now_ms - then_ms : 0U;
 }
 
+static uint8_t brightness_percent_for(uint8_t level)
+{
+    static const uint8_t levels[BADGE_BRIGHTNESS_LEVEL_COUNT] = {25U, 50U, 75U, 100U};
+
+    if (level >= BADGE_BRIGHTNESS_LEVEL_COUNT) {
+        level = BADGE_BRIGHTNESS_LEVEL_COUNT - 1U;
+    }
+    return levels[level];
+}
+
+uint8_t badge_brightness_percent(uint8_t level)
+{
+    return brightness_percent_for(level);
+}
+
 static void set_power(badge_state_t *state, badge_power_t power, badge_action_t *action)
 {
-    static const uint8_t levels[3] = {
-        BADGE_BACKLIGHT_ON,
-        BADGE_BACKLIGHT_DIM,
-        BADGE_BACKLIGHT_OFF,
-    };
+    uint8_t level;
 
     if (state->power == power) {
         return;
     }
     state->power = power;
+    if (power == BADGE_POWER_ON) {
+        level = brightness_percent_for(state->brightness_level);
+    } else if (power == BADGE_POWER_DIM) {
+        level = BADGE_BACKLIGHT_DIM;
+    } else {
+        level = BADGE_BACKLIGHT_OFF;
+    }
     if (action != NULL) {
         action->update_backlight = true;
-        action->backlight = levels[power];
+        action->backlight = level;
+    }
+}
+
+static badge_sound_t active_sound(const badge_state_t *state)
+{
+    if (state->sos_active) {
+        return BADGE_SOUND_SOS;
+    }
+    if (state->music_playing) {
+        return BADGE_SOUND_MUSIC;
+    }
+    if (state->radio_playing) {
+        return BADGE_SOUND_RADIO;
+    }
+    return BADGE_SOUND_OFF;
+}
+
+static void emit_audio(badge_state_t *state, badge_action_t *action)
+{
+    if (action == NULL) {
+        return;
+    }
+    action->update_audio = true;
+    action->audio_mode = active_sound(state);
+    if (action->audio_mode == BADGE_SOUND_MUSIC) {
+        action->audio_track = state->music_track;
+    } else if (action->audio_mode == BADGE_SOUND_RADIO) {
+        action->audio_track = state->radio_station;
+    } else {
+        action->audio_track = 0U;
+    }
+}
+
+static void stop_audio(badge_state_t *state, badge_action_t *action)
+{
+    if (state->sos_active || state->music_playing || state->radio_playing) {
+        state->sos_active = false;
+        state->music_playing = false;
+        state->radio_playing = false;
+        emit_audio(state, action);
+    }
+}
+
+static void cycle_brightness(badge_state_t *state, int delta, badge_action_t *action)
+{
+    int level = (int)state->brightness_level + delta;
+
+    if (level < 0) {
+        level = 0;
+    }
+    if (level >= (int)BADGE_BRIGHTNESS_LEVEL_COUNT) {
+        level = (int)BADGE_BRIGHTNESS_LEVEL_COUNT - 1;
+    }
+    if ((uint8_t)level == state->brightness_level) {
+        return;
+    }
+    state->brightness_level = (uint8_t)level;
+    if (state->power == BADGE_POWER_ON && action != NULL) {
+        action->update_backlight = true;
+        action->backlight = brightness_percent_for(state->brightness_level);
     }
 }
 
@@ -39,8 +117,11 @@ void badge_state_init(badge_state_t *state, uint64_t now_ms)
         return;
     }
     memset(state, 0, sizeof(*state));
-    state->screen = BADGE_SCREEN_PROFILE;
+    state->screen = BADGE_SCREEN_LAUNCHER;
     state->power = BADGE_POWER_ON;
+    state->launcher_index = 0U;
+    state->brightness_level = BADGE_BRIGHTNESS_LEVEL_COUNT - 1U;
+    state->remote_index = 0U;
     state->last_activity_ms = now_ms;
     state->net_state = BADGE_NET_DISABLED;
     state->sleep_min = BADGE_SLEEP_MIN_DEFAULT;
@@ -61,6 +142,17 @@ void badge_state_set_sleep_min(badge_state_t *state, uint32_t minutes)
     if (state != NULL) {
         state->sleep_min = minutes;
     }
+}
+
+void badge_state_set_brightness_level(badge_state_t *state, uint8_t level)
+{
+    if (state == NULL) {
+        return;
+    }
+    if (level >= BADGE_BRIGHTNESS_LEVEL_COUNT) {
+        level = BADGE_BRIGHTNESS_LEVEL_COUNT - 1U;
+    }
+    state->brightness_level = level;
 }
 
 void badge_state_set_clock(badge_state_t *state, uint32_t epoch_seconds, uint64_t now_ms)
@@ -115,15 +207,112 @@ void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_
             break;
         }
         state->last_activity_ms = now_ms;
-        if (event->type == BADGE_EVENT_KEY_UP) {
-            state->screen = (badge_screen_t)((state->screen + BADGE_SCREEN_COUNT - 1) %
-                                             BADGE_SCREEN_COUNT);
+        if (state->screen == BADGE_SCREEN_LAUNCHER) {
+            if (event->type == BADGE_EVENT_KEY_UP) {
+                state->launcher_index = (uint8_t)((state->launcher_index + BADGE_TILE_COUNT - 1) %
+                                                  BADGE_TILE_COUNT);
+            } else if (event->type == BADGE_EVENT_KEY_DOWN) {
+                state->launcher_index = (uint8_t)((state->launcher_index + 1) % BADGE_TILE_COUNT);
+            } else {
+                state->screen = (badge_screen_t)(state->launcher_index + 1U);
+            }
+        } else if (event->type == BADGE_EVENT_KEY_UP) {
+            switch (state->screen) {
+            case BADGE_SCREEN_DISPLAY:
+                cycle_brightness(state, 1, action);
+                break;
+            case BADGE_SCREEN_MUSIC:
+                state->music_track = (uint8_t)((state->music_track + BADGE_MUSIC_TRACK_COUNT - 1) %
+                                               BADGE_MUSIC_TRACK_COUNT);
+                if (state->music_playing) {
+                    emit_audio(state, action);
+                }
+                break;
+            case BADGE_SCREEN_RADIO:
+                state->radio_station =
+                    (uint8_t)((state->radio_station + BADGE_RADIO_STATION_COUNT - 1) %
+                              BADGE_RADIO_STATION_COUNT);
+                if (state->radio_playing) {
+                    emit_audio(state, action);
+                }
+                break;
+            case BADGE_SCREEN_REMOTE:
+                state->remote_index =
+                    (uint8_t)((state->remote_index + BADGE_REMOTE_ITEM_COUNT - 1) %
+                              BADGE_REMOTE_ITEM_COUNT);
+                break;
+            default:
+                break;
+            }
         } else if (event->type == BADGE_EVENT_KEY_DOWN) {
-            state->screen = (badge_screen_t)((state->screen + 1) % BADGE_SCREEN_COUNT);
+            switch (state->screen) {
+            case BADGE_SCREEN_DISPLAY:
+                cycle_brightness(state, -1, action);
+                break;
+            case BADGE_SCREEN_MUSIC:
+                state->music_track = (uint8_t)((state->music_track + 1) %
+                                               BADGE_MUSIC_TRACK_COUNT);
+                if (state->music_playing) {
+                    emit_audio(state, action);
+                }
+                break;
+            case BADGE_SCREEN_RADIO:
+                state->radio_station = (uint8_t)((state->radio_station + 1) %
+                                                 BADGE_RADIO_STATION_COUNT);
+                if (state->radio_playing) {
+                    emit_audio(state, action);
+                }
+                break;
+            case BADGE_SCREEN_REMOTE:
+                state->remote_index = (uint8_t)((state->remote_index + 1) %
+                                                BADGE_REMOTE_ITEM_COUNT);
+                break;
+            default:
+                break;
+            }
         } else {
-            state->refresh_until_ms = now_ms + BADGE_REFRESH_TOAST_MS;
-            if (action != NULL) {
-                action->send_refresh = true;
+            switch (state->screen) {
+            case BADGE_SCREEN_DISPLAY:
+                state->brightness_level = (uint8_t)((state->brightness_level + 1U) %
+                                                    BADGE_BRIGHTNESS_LEVEL_COUNT);
+                if (action != NULL && state->power == BADGE_POWER_ON) {
+                    action->update_backlight = true;
+                    action->backlight = brightness_percent_for(state->brightness_level);
+                }
+                break;
+            case BADGE_SCREEN_SOS:
+                state->sos_active = !state->sos_active;
+                emit_audio(state, action);
+                break;
+            case BADGE_SCREEN_MUSIC:
+                if (!state->music_playing) {
+                    state->radio_playing = false;
+                }
+                state->music_playing = !state->music_playing;
+                emit_audio(state, action);
+                break;
+            case BADGE_SCREEN_RADIO:
+                if (!state->radio_playing) {
+                    state->music_playing = false;
+                }
+                state->radio_playing = !state->radio_playing;
+                emit_audio(state, action);
+                break;
+            case BADGE_SCREEN_REMOTE:
+                if (state->remote_index == 0U) {
+                    state->refresh_until_ms = now_ms + BADGE_REFRESH_TOAST_MS;
+                    if (action != NULL) {
+                        action->send_refresh = true;
+                    }
+                } else {
+                    set_power(state, BADGE_POWER_OFF, action);
+                }
+                break;
+            case BADGE_SCREEN_CAMERA:
+                state->screen = BADGE_SCREEN_ALBUM;
+                break;
+            default:
+                break;
             }
         }
         break;
@@ -135,6 +324,10 @@ void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_
         }
         if (state->power != BADGE_POWER_ON) {
             wake_screen(state, now_ms, action);
+        } else if (state->screen != BADGE_SCREEN_LAUNCHER) {
+            state->last_activity_ms = now_ms;
+            stop_audio(state, action);
+            state->screen = BADGE_SCREEN_LAUNCHER;
         } else {
             state->last_activity_ms = now_ms;
             set_power(state, BADGE_POWER_OFF, action);
@@ -200,6 +393,7 @@ void badge_state_apply(badge_state_t *state, const badge_event_t *event, uint64_
         break;
 
     case BADGE_EVENT_ALBUM:
+        stop_audio(state, action);
         state->screen = BADGE_SCREEN_ALBUM;
         wake_screen(state, now_ms, action);
         break;
@@ -254,6 +448,16 @@ void badge_state_view(const badge_state_t *state, uint64_t now_ms,
     view->ble_connected = state->ble_connected;
     view->ble_secure = state->ble_secure;
     view->net_state = state->net_state;
+    view->launcher_index = state->launcher_index;
+    view->brightness_level = state->brightness_level;
+    view->brightness_percent = brightness_percent_for(state->brightness_level);
+    view->sleep_min = state->sleep_min;
+    view->music_track = state->music_track;
+    view->music_playing = state->music_playing;
+    view->radio_station = state->radio_station;
+    view->radio_playing = state->radio_playing;
+    view->sos_active = state->sos_active;
+    view->remote_index = state->remote_index;
     view->clock_valid = state->clock_valid;
     if (state->clock_valid) {
         uint32_t elapsed_s = (uint32_t)(elapsed_since(now_ms, state->clock_ms) / 1000ULL);
@@ -402,6 +606,50 @@ void badge_format_clock(uint32_t epoch_seconds, char *buffer, size_t capacity)
     (void)year;
     (void)snprintf(buffer, capacity, "%02u/%02u %02u:%02u", (unsigned)day,
                    (unsigned)month, hour, minute);
+}
+
+void badge_format_time(uint32_t epoch_seconds, char *buffer, size_t capacity)
+{
+    uint32_t secs = epoch_seconds % 86400U;
+
+    if (buffer == NULL || capacity == 0U) {
+        return;
+    }
+    (void)snprintf(buffer, capacity, "%02u:%02u", (unsigned)(secs / 3600U),
+                   (unsigned)((secs % 3600U) / 60U));
+}
+
+void badge_format_date(uint32_t epoch_seconds, char *buffer, size_t capacity)
+{
+    uint32_t days = epoch_seconds / 86400U;
+    int64_t z = (int64_t)days + 719468;
+    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    uint32_t doe = (uint32_t)(z - era * 146097);
+    uint32_t yoe = (doe - doe / 1460U + doe / 36524U - doe / 146096U) / 365U;
+    uint32_t doy = doe - (365U * yoe + yoe / 4U - yoe / 100U);
+    uint32_t mp = (5U * doy + 2U) / 153U;
+    uint32_t day = doy - (153U * mp + 2U) / 5U + 1U;
+    uint32_t month = mp < 10U ? mp + 3U : mp - 9U;
+
+    if (buffer == NULL || capacity == 0U) {
+        return;
+    }
+    (void)snprintf(buffer, capacity, "%02u/%02u", (unsigned)day, (unsigned)month);
+}
+
+void badge_format_weekday_date(uint32_t epoch_seconds, char *buffer, size_t capacity)
+{
+    static const char *const weekdays[7] = {
+        "Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed",
+    };
+    uint32_t day = epoch_seconds / 86400U;
+    char date[12];
+
+    if (buffer == NULL || capacity == 0U) {
+        return;
+    }
+    badge_format_date(epoch_seconds, date, sizeof(date));
+    (void)snprintf(buffer, capacity, "%s %s", weekdays[day % 7U], date);
 }
 
 const char *badge_overall_label(uint8_t overall)
