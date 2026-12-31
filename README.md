@@ -19,8 +19,9 @@ or pixel theme are reused.
      and view the auto screen-off timeout.
   2. **SOS** - emergency siren through the ES8311 speaker with a flashing red
      screen; shows the saved profile contact. Press OK to start/stop.
-  3. **My Pass** - profile header (name, avatar picture, designation and email)
-     synced from the official AI Passport app.
+  3. **My Pass** - UMT staff card template (maroon university banner, UMT/STAFF
+     mark, photo, navy name plate, designation and email) populated from the
+     official AI Passport app profile/avatar sync.
   4. **Settings** - host, OpenCode version, BLE link state, Wi-Fi/OpenCode state,
      firmware version, battery, brightness, screen-off timeout and Solat zone.
   5. **Alerts** - up to three pending permission requests, questions or Uptime
