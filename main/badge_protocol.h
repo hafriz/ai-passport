@@ -22,6 +22,22 @@ bool badge_protocol_parse_snapshot(const char *line, size_t length,
  * clear_wifi, clear_opencode. */
 bool badge_protocol_parse_config(const char *line, size_t length, badge_netcfg_t *out);
 
+/* AI Bot lines from the Android bridge:
+ * {"type":"ai","v":1,"phase":"ask"|"answer"|"error","text":"..."} */
+#define BADGE_AI_TEXT_MAX 1024U
+#define BADGE_AI_QUESTION_MAX 160U
+#define BADGE_AI_PAGE_CHARS 240U
+typedef enum {
+    BADGE_AI_KIND_ASK = 0,
+    BADGE_AI_KIND_ANSWER,
+    BADGE_AI_KIND_ERROR,
+} badge_ai_kind_t;
+typedef struct {
+    uint8_t kind;
+    char text[BADGE_AI_TEXT_MAX];
+} badge_ai_msg_t;
+bool badge_protocol_parse_ai(const char *line, size_t length, badge_ai_msg_t *out);
+
 void badge_snapshot_clear(badge_snapshot_t *snapshot);
 
 /* Format outbound lines (including the trailing '\n'). Return the number of

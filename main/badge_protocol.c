@@ -1183,3 +1183,101 @@ size_t badge_protocol_format_config_ack(char *buffer, size_t capacity, bool ok,
     pos = append_text(buffer, capacity, pos, "}\n");
     return pos == 0U ? 0U : pos;
 }
+
+bool badge_protocol_parse_ai(const char *line, size_t length, badge_ai_msg_t *out)
+{
+    parser_t parser;
+    char key[24];
+    char type[16];
+    char phase[16];
+    char c;
+    bool has_type = false;
+    bool has_version = false;
+    bool has_phase = false;
+    uint32_t version = 0U;
+
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    if (line == NULL || length == 0U) {
+        return false;
+    }
+    type[0] = '\0';
+    phase[0] = '\0';
+    parser.data = line;
+    parser.length = length;
+    parser.pos = 0U;
+    parser.depth = 0U;
+
+    if (!consume_char(&parser, '{')) {
+        return false;
+    }
+    if (!peek_char(&parser, &c)) {
+        return false;
+    }
+    if (c == '}') {
+        return false;
+    }
+    for (;;) {
+        if (!parse_string(&parser, key, sizeof(key)) || !consume_char(&parser, ':') ||
+            !peek_char(&parser, &c)) {
+            goto fail;
+        }
+        if (strcmp(key, "type") == 0) {
+            if (!parse_string(&parser, type, sizeof(type)) || strcmp(type, "ai") != 0) {
+                goto fail;
+            }
+            has_type = true;
+        } else if (strcmp(key, "v") == 0) {
+            if (!parse_uint_field(&parser, &version)) {
+                goto fail;
+            }
+            has_version = true;
+        } else if (strcmp(key, "phase") == 0) {
+            if (!parse_string(&parser, phase, sizeof(phase))) {
+                goto fail;
+            }
+            has_phase = true;
+        } else if (strcmp(key, "text") == 0) {
+            if (!parse_string(&parser, out->text, sizeof(out->text))) {
+                goto fail;
+            }
+        } else if (!skip_value(&parser, 1U)) {
+            goto fail;
+        }
+        if (!peek_char(&parser, &c)) {
+            goto fail;
+        }
+        if (c == ',') {
+            ++parser.pos;
+            continue;
+        }
+        if (c == '}') {
+            ++parser.pos;
+            break;
+        }
+        goto fail;
+    }
+    skip_ws(&parser);
+    if (parser.pos != parser.length) {
+        goto fail;
+    }
+    if (!has_type || !has_version || version != BADGE_PROTO_VERSION || !has_phase) {
+        goto fail;
+    }
+    if (strcmp(phase, "ask") == 0) {
+        out->kind = BADGE_AI_KIND_ASK;
+    } else if (strcmp(phase, "answer") == 0) {
+        out->kind = BADGE_AI_KIND_ANSWER;
+    } else if (strcmp(phase, "error") == 0) {
+        out->kind = BADGE_AI_KIND_ERROR;
+    } else {
+        goto fail;
+    }
+    return true;
+
+fail:
+    memset(out, 0, sizeof(*out));
+    return false;
+}

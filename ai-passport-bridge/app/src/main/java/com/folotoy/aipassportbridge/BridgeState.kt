@@ -8,6 +8,9 @@ object BridgeState {
     val savingConfig = MutableStateFlow(false)
     val status = MutableStateFlow("Stopped")
     val logs = MutableStateFlow<List<String>>(emptyList())
+    val aiBusy = MutableStateFlow(false)
+    val aiQuestion = MutableStateFlow("")
+    val aiAnswer = MutableStateFlow("")
 
     @Synchronized
     fun log(message: String) {

@@ -1,5 +1,6 @@
 idf_component_register(
     SRCS "main.c"
+         "badge_ai.c"
          "badge_album.c"
          "badge_ble.c"
          "badge_ble_store.c"

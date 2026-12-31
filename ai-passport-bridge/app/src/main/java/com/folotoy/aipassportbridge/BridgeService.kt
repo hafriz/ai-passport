@@ -24,13 +24,16 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 
 class BridgeService : Service() {
     companion object {
         const val ACTION_START = "com.folotoy.aipassportbridge.action.START"
         const val ACTION_STOP = "com.folotoy.aipassportbridge.action.STOP"
         const val ACTION_SAVE_CONFIG = "com.folotoy.aipassportbridge.action.SAVE_CONFIG"
+        const val ACTION_ASK_AI = "com.folotoy.aipassportbridge.action.ASK_AI"
         const val EXTRA_CONFIG_LINE = "config_line"
+        const val EXTRA_AI_QUESTION = "ai_question"
         private const val CHANNEL_ID = "bridge_status"
         private const val NOTIFICATION_ID = 1001
         private const val UPTIME_CHANNEL_ID = "uptime_alerts"
@@ -41,6 +44,7 @@ class BridgeService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val configMutex = Mutex()
+    private val aiMutex = Mutex()
     private lateinit var prefs: android.content.SharedPreferences
     private var bridgeJob: Job? = null
     private var uptimeJob: Job? = null
@@ -79,6 +83,23 @@ class BridgeService : Service() {
                 val line = intent.getStringExtra(EXTRA_CONFIG_LINE)
                 ensureForeground("Saving config to badge...")
                 scope.launch { saveConfig(line) }
+            }
+            ACTION_ASK_AI -> {
+                val question = intent.getStringExtra(EXTRA_AI_QUESTION).orEmpty()
+                ensureForeground("Asking AI...")
+                scope.launch {
+                    try {
+                        askAi(question)
+                    } finally {
+                        if (!prefs.getBoolean(PREF_RUNNING, false) &&
+                            bridgeJob?.isActive != true) {
+                            stopForegroundCompat()
+                            stopSelf()
+                        } else {
+                            updateNotification("Running · polling OpenCode")
+                        }
+                    }
+                }
             }
             null -> {
                 if (prefs.getBoolean(PREF_RUNNING, false)) {
@@ -395,6 +416,110 @@ class BridgeService : Service() {
         if (message != null) {
             log(message)
             updateNotification(message)
+        }
+    }
+
+    private fun sanitizeForBadge(input: String, maxChars: Int): String {
+        val out = StringBuilder()
+        for (ch in input) {
+            if (out.length >= maxChars) break
+            val c = when {
+                ch == '\n' || ch == '\r' || ch == '\t' -> ' '
+                ch.code in 0x20..0x7e -> ch
+                else -> '?'
+            }
+            out.append(c)
+        }
+        return out.toString().trim().ifBlank { "No answer" }
+    }
+
+    private fun aiLine(phase: String, text: String): String {
+        val line = JSONObject().apply {
+            put("type", "ai")
+            put("v", 1)
+            put("phase", phase)
+            put("text", text)
+        }.toString()
+        val bytes = (line + "\n").toByteArray(Charsets.UTF_8).size
+        require(bytes <= 3072) { "AI line too large: $bytes bytes" }
+        return line
+    }
+
+    private suspend fun askAi(rawQuestion: String) {
+        aiMutex.withLock {
+            val apiKey = prefs.getString("ai_api_key", "")?.trim().orEmpty()
+            val model = prefs.getString("ai_model", "")?.trim()
+                ?.ifBlank { OpenCodeGoClient.DEFAULT_MODEL }
+                ?: OpenCodeGoClient.DEFAULT_MODEL
+            if (rawQuestion.isBlank()) {
+                log("AI: type a question first.")
+                return@withLock
+            }
+            if (apiKey.isBlank()) {
+                log("AI: set the OpenCode Go API key first.")
+                BridgeState.aiAnswer.value = "Set the OpenCode Go API key in the app."
+                return@withLock
+            }
+            val question = sanitizeForBadge(rawQuestion, 140)
+            BridgeState.aiBusy.value = true
+            BridgeState.aiQuestion.value = question
+            BridgeState.aiAnswer.value = "Thinking..."
+            updateNotification("Asking AI...")
+            log("AI: asking ${question.take(60)}")
+
+            var tempBle: BleBridge? = null
+            val sender: BleBridge
+            try {
+                val existing = ble
+                sender = if (existing != null) {
+                    if (!existing.isConnected()) {
+                        throw RuntimeException("Bridge is reconnecting; try again.")
+                    }
+                    existing
+                } else {
+                    val adapter = getSystemService(BluetoothManager::class.java)?.adapter
+                    if (adapter == null || !adapter.isEnabled) {
+                        throw RuntimeException("Enable Bluetooth first.")
+                    }
+                    val prefix = prefs.getString("prefix", "OpenCode-")
+                        ?.ifBlank { "OpenCode-" } ?: "OpenCode-"
+                    BleBridge(this, adapter, prefix) { msg -> log(msg) }
+                        .also { it.connect(); tempBle = it }
+                }
+            } catch (e: Exception) {
+                val message = sanitizeForBadge(e.message ?: "Bluetooth unavailable", 280)
+                log("AI error: $message")
+                BridgeState.aiAnswer.value = "Error: $message"
+                BridgeState.aiBusy.value = false
+                return@withLock
+            }
+
+            try {
+                sender.sendLine(aiLine("ask", question))
+                val rawAnswer = OpenCodeGoClient(apiKey, model).ask(question)
+                val answer = sanitizeForBadge(rawAnswer, 900)
+                sender.sendLine(aiLine("answer", answer))
+                BridgeState.aiAnswer.value = answer
+                BridgeState.status.value = "AI answer received"
+                updateNotification("AI answer sent to badge")
+                log("AI answer sent (${answer.length} chars)")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = sanitizeForBadge(e.message ?: "AI request failed", 280)
+                log("AI error: $message")
+                BridgeState.aiAnswer.value = "Error: $message"
+                try {
+                    if (sender.isConnected()) {
+                        sender.sendLine(aiLine("error", message))
+                    }
+                } catch (_: Exception) {
+                }
+                updateNotification("AI error")
+            } finally {
+                BridgeState.aiBusy.value = false
+                try { tempBle?.close() } catch (_: Exception) {}
+            }
         }
     }
 

@@ -38,12 +38,16 @@ or pixel theme are reused.
   10. **Solat** - daily prayer times for Kuala Terengganu (Fajr 20 / Isha 18)
       with the next prayer and countdown, calculated on the badge from the
       synced clock.
-  11. **Album** - full-screen 240x320 photo pushed from the AI Passport app,
+  11. **AI Bot** - shows the latest question and answer from the AI Passport
+      Bridge app. The phone holds the OpenCode Go API key and calls
+      `deepseek-v4.1-flash`; the badge only receives the text over BLE and
+      scrolls long answers with UP / DOWN.
+  12. **Album** - full-screen 240x320 photo pushed from the AI Passport app,
       rendered by LVGL's streaming TJPGD decoder; a newly pushed photo switches
       the badge to this screen.
-  12. **Companion** - pixel companion canvas that changes mood with OpenCode
+  13. **Companion** - pixel companion canvas that changes mood with OpenCode
       state: offline/sleep, idle, working/focus, and waiting for approval/alert.
-  13. **Sessions** - up to three most recently updated sessions with title,
+  14. **Sessions** - up to three most recently updated sessions with title,
       agent, state, tool, and age.
 - Profile and avatar editing from the official FoloToy AI Passport app over the
   TRAECARD BLE service, advertised alongside the OpenCode NUS service so the app
@@ -87,6 +91,7 @@ or pixel theme are reused.
 | Inside Music / Radio | `OK` plays/pauses, `UP`/`DOWN` changes track/station |
 | Inside Remote | `UP`/`DOWN` selects, `OK` runs Refresh OpenCode or Screen off |
 | Inside Camera | `OK` opens Album |
+| Inside AI Bot | `UP`/`DOWN` scroll answer pages |
 | Any key | Wake a dimmed or off screen without changing the current tile/app |
 
 Buttons are polled by the BSP and delivered through a non-blocking queue to a single

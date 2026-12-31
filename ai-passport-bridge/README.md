@@ -24,3 +24,13 @@ Create/signing uses `keystore/keystore.properties` (not committed) and the local
 - OpenCode server must listen on LAN (not only `127.0.0.1`) and firewall must allow port 4096.
 - Settings/password stored locally on phone (SharedPreferences) for convenience.
 - Name/picture, the full-screen album JPEG and the badge auto screen-off time (`sleep_min`) are set by the official FoloToy AI Passport app (TRAECARD), not this bridge. The badge follows that Screen-off & Volume setting and displays pushed 240x320 baseline JPEG album photos full-screen.
+
+
+## AI Bot (OpenCode Go + DeepSeek)
+
+The app includes an **AI Bot** section. Paste an OpenCode Go personal API key
+(`oc_sk_...`, stored only on the phone), keep the model as
+`deepseek-v4.1-flash`, then type a question or use **Voice ask**. The phone
+calls `https://opencode.ai/inference/go/openai/v1/chat/completions`, sends the
+question/answer to the badge over BLE NUS, and the badge opens the **AI Bot**
+tile with the answer. The firmware never stores the API key or opens TLS.
