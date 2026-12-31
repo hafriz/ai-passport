@@ -36,6 +36,11 @@
 #define COL_PURPLE 0xB48EAD
 #define COL_PINK 0xE58AA8
 #define COL_ALERT_BG 0x5A1014
+#define COL_UMT_MAROON 0x8C1D2C
+#define COL_UMT_GOLD 0xD9A441
+#define COL_UMT_CREAM 0xF4EFE4
+#define COL_UMT_NAVY 0x18263A
+#define COL_UMT_TEXT 0x4A5560
 
 #define SPRITE_PALETTE_BYTES (16U * sizeof(lv_color32_t))
 
@@ -433,31 +438,44 @@ static void build_launcher_page(void)
 static void build_profile_page(void)
 {
     lv_obj_t *page = s_pages[BADGE_SCREEN_PROFILE];
-    lv_obj_t *profile_card;
+    lv_obj_t *card;
+    lv_obj_t *banner;
+    lv_obj_t *name_bar;
     const int avatar_x = (UI_W - BADGE_AVATAR_SIZE) / 2;
-    const int avatar_y = 60;
-    const int text_y = avatar_y + BADGE_AVATAR_SIZE + 16;
+    const int card_x = 12;
+    const int card_y = 44;
+    const int card_w = 216;
+    const int card_h = 236;
 
-    profile_card = add_box(page, UI_MARGIN, 48, UI_CONTENT_W, 228, COL_CARD, 14, COL_LINE, 1);
-    if (profile_card != NULL) {
-        s_profile_name = add_label(profile_card, 8, text_y - 48, UI_CONTENT_W - 16, "Your Name",
-                                   &lv_font_montserrat_20, COL_TEXT, LV_TEXT_ALIGN_CENTER);
-        s_profile_title = add_wrap_label_align(profile_card, 8, text_y - 20, UI_CONTENT_W - 16, 30,
-                                               "Designation", &lv_font_montserrat_14, COL_ACCENT,
-                                               LV_TEXT_ALIGN_CENTER);
-        s_profile_email = add_label(profile_card, 8, text_y + 14, UI_CONTENT_W - 16,
-                                    "you@example.com", &lv_font_montserrat_12, COL_DIM,
-                                    LV_TEXT_ALIGN_CENTER);
+    card = add_box(page, card_x, card_y, card_w, card_h, COL_UMT_CREAM, 12,
+                   COL_UMT_GOLD, 1);
+    if (card == NULL) {
+        return;
     }
-    (void)add_box(page, avatar_x - 3, avatar_y - 3, BADGE_AVATAR_SIZE + 6,
-                  BADGE_AVATAR_SIZE + 6, COL_BG, 16, COL_LINE, 1);
-    s_avatar_placeholder = add_label(page, avatar_x,
-                                     avatar_y + (BADGE_AVATAR_SIZE - UI_LINE_H_14) / 2,
-                                     BADGE_AVATAR_SIZE, "PHOTO", &lv_font_montserrat_14, COL_DIM,
-                                     LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_style_clip_corner(card, true, 0);
+
+    /* Maroon university banner. */
+    banner = add_box(card, 0, 0, card_w - 2, 30, COL_UMT_MAROON, 0, COL_UMT_MAROON, 0);
+    if (banner != NULL) {
+        (void)add_label(banner, 1, 7, card_w - 4, "UNIVERSITI MALAYSIA TERENGGANU",
+                        &lv_font_montserrat_12, 0xF7E3A1, LV_TEXT_ALIGN_CENTER);
+    }
+    (void)add_box(card, 0, 29, card_w - 2, 2, COL_UMT_GOLD, 0, COL_UMT_GOLD, 0);
+
+    /* Stylised UMT mark and STAFF label. */
+    (void)add_label(card, 4, 33, card_w - 12, "UMT", &lv_font_montserrat_20,
+                    COL_UMT_MAROON, LV_TEXT_ALIGN_CENTER);
+    (void)add_label(card, 4, 54, card_w - 12, "STAFF", &lv_font_montserrat_12,
+                    COL_UMT_GOLD, LV_TEXT_ALIGN_CENTER);
+
+    /* Photo frame and avatar. */
+    (void)add_box(card, avatar_x - card_x - 3, 69, BADGE_AVATAR_SIZE + 6,
+                  BADGE_AVATAR_SIZE + 6, 0xFFFFFF, 6, COL_UMT_GOLD, 2);
+    s_avatar_placeholder = add_label(page, avatar_x, 112, BADGE_AVATAR_SIZE, "PHOTO",
+                                     &lv_font_montserrat_14, COL_UMT_TEXT, LV_TEXT_ALIGN_CENTER);
     s_avatar_image = lv_image_create(page);
     if (s_avatar_image != NULL) {
-        lv_obj_set_pos(s_avatar_image, avatar_x, avatar_y);
+        lv_obj_set_pos(s_avatar_image, avatar_x, 116);
         lv_obj_set_size(s_avatar_image, BADGE_AVATAR_SIZE, BADGE_AVATAR_SIZE);
         memset(&s_avatar_dsc, 0, sizeof(s_avatar_dsc));
         s_avatar_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
@@ -468,6 +486,17 @@ static void build_profile_page(void)
         s_avatar_dsc.data_size = BADGE_AVATAR_SIZE * BADGE_AVATAR_SIZE * 2;
         lv_obj_add_flag(s_avatar_image, LV_OBJ_FLAG_HIDDEN);
     }
+
+    /* Navy name plate and bottom role/contact strip. */
+    name_bar = add_box(card, 0, 172, card_w - 2, 28, COL_UMT_NAVY, 0, COL_UMT_NAVY, 0);
+    if (name_bar != NULL) {
+        s_profile_name = add_label(name_bar, 4, 3, card_w - 10, "Your Name",
+                                   &lv_font_montserrat_20, 0xFFFFFF, LV_TEXT_ALIGN_CENTER);
+    }
+    s_profile_title = add_label(card, 6, 201, card_w - 18, "Designation",
+                                &lv_font_montserrat_12, COL_UMT_MAROON, LV_TEXT_ALIGN_CENTER);
+    s_profile_email = add_label(card, 6, 216, card_w - 18, "you@example.com",
+                                &lv_font_montserrat_12, COL_UMT_TEXT, LV_TEXT_ALIGN_CENTER);
 }
 
 static void build_companion_page(void)
@@ -958,6 +987,7 @@ static void refresh_profile(const badge_view_t *view)
                                                     : &lv_font_montserrat_20;
         lv_obj_set_style_text_font(s_profile_name, font, 0);
         lv_obj_set_height(s_profile_name, use_small_name_font ? UI_LINE_H_14 : UI_LINE_H_20);
+        lv_obj_set_y(s_profile_name, use_small_name_font ? 6 : 3);
         s_profile_name_small = use_small_name_font;
     }
     set_text(s_profile_name, name);
