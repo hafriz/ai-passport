@@ -95,9 +95,10 @@
             android:id="@+id/aiQuestionInput"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Type your question for AI Bot"
-            android:inputType="textMultiLine|textCapSentences"
-            android:minLines="2" />
+            android:hint="Type your question for AI Bot (auto-sends)"
+            android:imeOptions="actionSend"
+            android:inputType="textCapSentences"
+            android:singleLine="true" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -118,6 +119,12 @@
                 android:layout_weight="1"
                 android:text="Voice ask" />
         </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Auto-send: type your question and pause, or press Enter/Send on the keyboard. Voice ask sends automatically after speech."
+            android:textSize="11sp" />
 
         <TextView
             android:id="@+id/aiAnswerView"
